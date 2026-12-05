@@ -7,7 +7,9 @@ Auf dem Pi stehen vor dem Chaos Playground Traefik und Authelia (siehe `docs/log
 | Lokal | Pi | Ziel |
 |---|---|---|
 | `chaosplayground.local.cooperr.de` | `chaosplayground.cooperr.de` | Controller, unter `/grafana` Grafana |
-| `auth.local.cooperr.de` | wird im Homelab festgelegt | Anmeldeportal von Authelia |
+| `auth.local.cooperr.de` | `auth.cooperr.de` | Anmeldeportal von Authelia |
+
+Details zur produktiven Anbindung an Traefik, Authelia und Komodo im Homelab stehen in `docs/homelab-integration.md`.
 
 Warum nicht `localhost`: Authelia verlangt für das Session-Cookie eine Domain mit Punkt, die keine Spezialdomain wie `localhost` ist, und HTTPS (https://www.authelia.com/configuration/session/introduction/, gelesen am 2026-11-20: "Must include at least one domain segment i.e. period.", "Must not be a special use domain like `localhost`", "(the use of TLS is a strict requirement)"). Cookie-Domain ist `local.cooperr.de`, sie deckt beide Hostnamen ab.
 

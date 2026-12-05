@@ -26,6 +26,8 @@ Wer in beiden Gruppen ist, ist `ADMIN`. Andere Gruppen werden ignoriert.
 
 Die Gruppennamen sind einstellbar, damit das Homelab auch schon bestehende Gruppen verwenden kann: `chaos-controller.auth.admin-group` und `chaos-controller.auth.viewer-group` (Record `AuthProperties`), Standard in `application.yaml` sind die Namen aus der Tabelle. In Compose als `CHAOSCONTROLLER_AUTH_ADMINGROUP` und `CHAOSCONTROLLER_AUTH_VIEWERGROUP`. Header- und Rollennamen bleiben Konstanten, sie sind durch Authelia bzw. den Code festgelegt.
 
+> **Geplante Homelab-Anpassung:** Im Homelab existiert keine `chaos-viewer`-Gruppe; stattdessen sollen `admins` und `profs` die Rolle `ADMIN` erhalten und jeder andere authentifizierte Benutzer (auch ohne passende Gruppe oder ohne `Remote-Groups`) automatisch `VIEWER`. Die nötige Umstellung von `AuthProperties` und `SecurityConfig` auf eine `admin-groups`-Liste mit Standardrolle `VIEWER` ist in `docs/homelab-integration.md` beschrieben.
+
 ## Features
 
 1. Abhängigkeiten in der `pom.xml` des Controllers: `spring-boot-starter-security` und (Scope `test`) `spring-boot-starter-security-test`, Versionen kommen aus dem BOM von Boot 4.1.1 (Spring Security 7.1.1). Danach in IntelliJ Maven neu laden, das lädt die Jars nach `~/.m2`.
