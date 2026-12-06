@@ -30,14 +30,14 @@ Im zentralen Verzeichnis (LLDAP) des Homelabs existieren genau vier Benutzergrup
 - `admins` (Admin-Zugriff auf das gesamte Homelab)
 - `profs` (dedizierte Gruppe für den Chaos Playground)
 - `gamers`
-- `viewer` (Lesender Zugriff auf Dashboards, kein Admin-Login)
+- `viewers` (Lesender Zugriff auf Dashboards, kein Admin-Login)
 
 Eine eigene `chaos-viewer`-Gruppe gibt es im Homelab nicht. Stattdessen gilt für `chaosplayground.cooperr.de`:
 
 | Authelia-Benutzer / Gruppe | Rolle im `chaos-controller` | Berechtigung |
 | --- | --- | --- |
 | Mitglied von `profs` oder `admins` | `ADMIN` | Dashboard ansehen sowie Chaos, Container und Last steuern |
-| Alle anderen über Authelia angemeldeten Benutzer (z. B. `viewer`, `gamers` oder Gastkonten ohne Gruppenzuordnung) | `VIEWER` | Nur Dashboard und alle `GET`-Endpunkte ansehen |
+| Alle anderen über Authelia angemeldeten Benutzer (z. B. `viewers`, `gamers` oder Gastkonten ohne Gruppenzuordnung) | `VIEWER` | Nur Dashboard und alle `GET`-Endpunkte ansehen |
 | Nicht angemeldet (`Remote-User` fehlt oder ist leer) | — (`401`) | Wird bereits durch Traefik/Authelia abgewiesen bzw. vom Controller mit `401` abgelehnt |
 
 ### Offene Anpassung im `chaos-controller`
