@@ -78,7 +78,7 @@ Shop ohne Resilienz, Lager, Zahlung, Shop mit Resilienz, Chaos-Controller und La
 Der Controller lässt sich mit den Headern ansprechen, die sonst Traefik setzt, z. B.:
 
 ```
-curl localhost:8090/services -H 'Remote-User: guest' -H 'Remote-Groups: chaos-viewer'
+curl localhost:8090/services -H 'Remote-User: guest' -H 'Remote-Groups: viewers'
 ```
 
 ### Mit Login (wie auf dem Pi)
@@ -91,15 +91,15 @@ Traefik nimmt lokal ein selbst signiertes Zertifikat (Schritt 3 unten). Der Brow
 
 Einmal pro Rechner einrichten:
 
-1. Secrets für Authelia:
+1. Secrets für Authelia und Valkey:
    ```
    mkdir -p local-auth/secrets
-   for name in session_secret storage_encryption_key jwt_secret; do openssl rand -hex 32 > local-auth/secrets/$name; done
+   for name in session_secret storage_encryption_key valkey_password; do openssl rand -hex 32 > local-auth/secrets/$name; done
+   printf 'user default on nopass -@all +ping\nuser authelia on >%s ~* &* +@all\n' "$(cat local-auth/secrets/valkey_password)" > local-auth/secrets/valkey.acl
    ```
-2. Testbenutzer `admin` (Passwort `admin`) und `viewer` (Passwort `viewer`): Für beide Passwörter einen Hash erzeugen
+2. Testbenutzer mit den Gruppen des Homelabs, Passwort jeweils gleich dem Namen: `admin` (`admins`), `prof` (`profs`), `viewer` (`viewers`), `gamer` (`gamers`, wird von Authelia abgewiesen). Pro Passwort einen Hash erzeugen
    ```
-   docker run --rm authelia/authelia:4.39.28 authelia crypto hash generate argon2 --password 'admin'
-   docker run --rm authelia/authelia:4.39.28 authelia crypto hash generate argon2 --password 'viewer'
+   for name in admin prof viewer gamer; do docker run --rm ghcr.io/authelia/authelia:4.39.28 authelia crypto hash generate argon2 --password "$name"; done
    ```
    und damit `local-auth/authelia/users_database.yml` anlegen (Hash ist der Teil nach `Digest: `):
    ```
@@ -109,13 +109,25 @@ Einmal pro Rechner einrichten:
        password: '<hash von admin>'
        email: 'admin@local.cooperr.de'
        groups:
-         - 'chaos-admin'
+         - 'admins'
+     prof:
+       displayname: 'Test Prof'
+       password: '<hash von prof>'
+       email: 'prof@local.cooperr.de'
+       groups:
+         - 'profs'
      viewer:
        displayname: 'Test Viewer'
        password: '<hash von viewer>'
        email: 'viewer@local.cooperr.de'
        groups:
-         - 'chaos-viewer'
+         - 'viewers'
+     gamer:
+       displayname: 'Test Gamer'
+       password: '<hash von gamer>'
+       email: 'gamer@local.cooperr.de'
+       groups:
+         - 'gamers'
    ```
 3. Zertifikat für Traefik:
    ```
@@ -130,11 +142,11 @@ docker compose -f docker-compose.yml -f docker-compose.auth.yml up --build
 docker compose -f docker-compose.yml -f docker-compose.auth.yml down
 ```
 
-`admin` darf Chaos setzen, Container steuern und die Last ändern, `viewer` nur zusehen. Abmelden über den Namen unten in der Sidebar. Anmeldungen liegen in Redis und überstehen Neustarts, `down -v` löscht sie.
+`admin` und `prof` dürfen Chaos setzen, Container steuern und die Last ändern, `viewer` nur zusehen, `gamer` kommt nicht hinein. Abmelden über den Namen unten in der Sidebar. Anmeldungen liegen in Valkey und überstehen Neustarts, `down -v` löscht sie.
 
 ## Plan
 
-- **Fertig:** `payment-service`, `inventory-service` und `shop-service` mit Tests, Dockerfiles, Docker Compose, CI-Pipeline mit Images auf `ghcr.io` und Smoke-Test, Chaos-Endpunkt in Zahlung und Lager, Lastgenerator, Chaos-Controller mit Oberfläche und Docker-Zugriff über einen Socket-Proxy, Dashboard mit Prometheus und Grafana, Login über Authelia mit lokaler Testumgebung (Traefik, Authelia, Redis). Szenario 1 (Timeout, Circuit Breaker und Fallback, zwei Shops nebeneinander, `docs/scenario-1.md`).
+- **Fertig:** `payment-service`, `inventory-service` und `shop-service` mit Tests, Dockerfiles, Docker Compose, CI-Pipeline mit Images auf `ghcr.io` und Smoke-Test, Chaos-Endpunkt in Zahlung und Lager, Lastgenerator, Chaos-Controller mit Oberfläche und Docker-Zugriff über einen Socket-Proxy, Dashboard mit Prometheus und Grafana, Login über Authelia mit lokaler Testumgebung (Traefik, Authelia, Valkey, angeglichen an das Homelab). Szenario 1 (Timeout, Circuit Breaker und Fallback, zwei Shops nebeneinander, `docs/scenario-1.md`).
 - **Als Nächstes:** Betrieb auf dem Pi hinter Traefik und Authelia des Homelabs, Deployment über Komodo.
 - **Danach:** Szenarien 2 bis 4.
 - **Zugang:** Anmeldung über Authelia mit zwei Rollen, `viewer` (nur ansehen) und `admin` (zusätzlich Chaos-Knöpfe), damit Gäste die Demo selbst ausprobieren können.

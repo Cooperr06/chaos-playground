@@ -1,6 +1,8 @@
 package de.cooperr.chaos.controller.config;
 
+import jakarta.servlet.http.HttpServletRequest;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -21,7 +23,7 @@ import org.springframework.security.web.authentication.preauth.RequestHeaderAuth
 import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
 
 import java.util.Arrays;
-import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -38,19 +40,15 @@ public class SecurityConfig {
     public static final String ADMIN_ROLE = "ADMIN";
     static final String VIEWER_ROLE = "VIEWER";
 
-    private final Map<String, String> roleByGroup;
+    private final List<String> adminGroups;
 
     public SecurityConfig(AuthProperties authProperties) {
-        this.roleByGroup = Map.of(
-                authProperties.adminGroup(), ADMIN_ROLE,
-                authProperties.viewerGroup(), VIEWER_ROLE
-        );
+        this.adminGroups = List.copyOf(authProperties.adminGroups());
     }
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) {
         PreAuthenticatedAuthenticationProvider authenticationProvider = new PreAuthenticatedAuthenticationProvider();
-        // without a groups header the provider does not call this, the request stays anonymous
         authenticationProvider.setPreAuthenticatedUserDetailsService(this::toUser);
 
         RequestHeaderAuthenticationFilter headerFilter = createHeaderFilter(authenticationProvider);
@@ -75,11 +73,21 @@ public class SecurityConfig {
 
     private static @NonNull RequestHeaderAuthenticationFilter createHeaderFilter(
             PreAuthenticatedAuthenticationProvider authenticationProvider) {
-        RequestHeaderAuthenticationFilter headerFilter = new RequestHeaderAuthenticationFilter();
-        headerFilter.setPrincipalRequestHeader(USER_HEADER);
-        // the groups travel as "credentials" to toUser
-        headerFilter.setCredentialsRequestHeader(GROUPS_HEADER);
-        headerFilter.setExceptionIfHeaderMissing(false);
+        RequestHeaderAuthenticationFilter headerFilter = new RequestHeaderAuthenticationFilter() {
+
+            // an empty user header counts as missing, the request stays anonymous
+            @Override
+            protected @Nullable Object getPreAuthenticatedPrincipal(HttpServletRequest request) {
+                String user = request.getHeader(USER_HEADER);
+                return user == null || user.isBlank() ? null : user;
+            }
+
+            // the groups travel as "credentials" to toUser; never null, the provider rejects a login without credentials
+            @Override
+            protected Object getPreAuthenticatedCredentials(HttpServletRequest request) {
+                return Objects.requireNonNullElse(request.getHeader(GROUPS_HEADER), "");
+            }
+        };
         // the default stores the login in an HTTP session, every request brings its headers anyway
         headerFilter.setSecurityContextRepository(new RequestAttributeSecurityContextRepository());
         headerFilter.setAuthenticationManager(new ProviderManager(authenticationProvider));
@@ -87,15 +95,12 @@ public class SecurityConfig {
     }
 
     private UserDetails toUser(PreAuthenticatedAuthenticationToken token) {
-        // never null here: without a groups header the provider does not call this method
+        // every logged-in user may look, Authelia decides who may log in at all
         String groupsHeader = (String) Objects.requireNonNull(token.getCredentials());
-        String[] roles = Arrays.stream(groupsHeader.split(","))
+        boolean admin = Arrays.stream(groupsHeader.split(","))
                 .map(String::trim)
-                // groups without a role are ignored
-                .filter(roleByGroup::containsKey)
-                .map(roleByGroup::get)
-                .distinct()
-                .toArray(String[]::new);
+                .anyMatch(adminGroups::contains);
+        String[] roles = admin ? new String[]{VIEWER_ROLE, ADMIN_ROLE} : new String[]{VIEWER_ROLE};
 
         return User.withUsername(token.getName())
                 .password("")

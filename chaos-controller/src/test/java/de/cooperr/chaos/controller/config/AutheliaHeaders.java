@@ -12,11 +12,19 @@ public final class AutheliaHeaders {
     }
 
     public static RequestPostProcessor admin() {
-        return user("prof", "chaos-admin");
+        return user("prof", "profs");
     }
 
     public static RequestPostProcessor viewer() {
-        return user("guest", "chaos-viewer");
+        return user("guest", "viewers");
+    }
+
+    // as Traefik sends it for a user without groups: Authelia then sets no Remote-Groups
+    public static RequestPostProcessor userWithoutGroups(String name) {
+        return request -> {
+            request.addHeader(SecurityConfig.USER_HEADER, name);
+            return request;
+        };
     }
 
     public static RequestPostProcessor user(String name, String groups) {

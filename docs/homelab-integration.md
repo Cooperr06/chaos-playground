@@ -43,13 +43,17 @@ Eine eigene `chaos-viewer`-Gruppe gibt es im Homelab nicht. Stattdessen gilt fü
 | Andere Gruppen (`gamers`, `nodes`) oder ohne Gruppe | keine (`403` von Authelia) | Erreicht den Controller nicht. Käme so ein Benutzer doch durch (z. B. falsche Authelia-Regel), wäre er im Controller `VIEWER`, nie `ADMIN` |
 | Nicht angemeldet (`Remote-User` fehlt oder ist leer) | keine (`401`) | Wird bereits durch Traefik/Authelia abgewiesen bzw. vom Controller mit `401` abgelehnt |
 
-### Offene Anpassung im `chaos-controller`
+### Anpassung im `chaos-controller` (umgesetzt 2026-12-18)
+
+Umgesetzt wie unten beschrieben, Standard in `application.yaml` ist `admin-groups: [admins, profs]`, eine Umgebungsvariable ist im Homelab daher nicht nötig. Details: `docs/login.md`.
+
+Stand davor:
 
 Der aktuelle Stand (`AuthProperties` und `SecurityConfig`) unterstützt nur genau **eine** `admin-group` (`String`) sowie **eine** `viewer-group` (`String`), verlangt einen gesetzten `Remote-Groups`-Header (ohne ihn greift der Provider nicht -> `401`) und antwortet bei unbekannten Gruppen mit `403`.
 
 Für die Homelab-Integration sind vor dem Produktiv-Deployment folgende Änderungen im `chaos-controller` nötig:
 
-1. **`AuthProperties` & `application.yaml`:** `chaos-controller.auth.admin-groups` als Liste konfigurierbar machen (z. B. `List<String>`, Standard lokal `chaos-admin`; im Homelab per Umgebungsvariable auf `admins,profs` gesetzt). `viewer-group` entfällt.
+1. **`AuthProperties` & `application.yaml`:** `chaos-controller.auth.admin-groups` als Liste konfigurierbar machen (`List<String>`, Standard `admins`, `profs` lokal und im Homelab). `viewer-group` entfällt.
 2. **`SecurityConfig`:**
    - Sobald `Remote-User` vorhanden und nicht leer ist, erhält der angemeldete Benutzer automatisch mindestens die Rolle `VIEWER`, auch dann, wenn `Remote-Groups` fehlt, leer ist oder nur andere Gruppen enthält (Hinweis: `PreAuthenticatedAuthenticationProvider` ruft `UserDetailsService` bei fehlendem Credentials-Header nicht auf; daher entweder auf ein passendes Filter-/Token-Handling achten oder sicherstellen, dass ein leerer/fehlender Gruppen-Header trotzdem `ROLE_VIEWER` ergibt, solange `Remote-User` gültig gesetzt ist).
    - Enthält `Remote-Groups` (kommagetrennt, getrimmt) mindestens eine Gruppe aus `admin-groups`, erhält der Benutzer zusätzlich `ROLE_ADMIN`.
@@ -88,5 +92,5 @@ Für die Homelab-Integration sind vor dem Produktiv-Deployment folgende Änderun
      - `CHAOSCONTROLLER_GRAFANAURL=https://chaosplayground.cooperr.de/grafana`
      - `CHAOSCONTROLLER_LOGOUTURL=https://auth.cooperr.de/logout`
      - `GF_SERVER_ROOT_URL=https://chaosplayground.cooperr.de/grafana/`
-     - `CHAOSCONTROLLER_AUTH_ADMINGROUPS=admins,profs` (nach Umsetzung der Rollenanpassung in Abschnitt 2)
+     - `CHAOSCONTROLLER_AUTH_ADMINGROUPS` nur, wenn die Admin-Gruppen von `admins,profs` abweichen (Standard in `application.yaml`)
 - **DNS vor dem Produktivstart:** Im öffentlichen DNS muss `chaosplayground.cooperr.de` als `CNAME` auf `cooperr.de` angelegt werden.

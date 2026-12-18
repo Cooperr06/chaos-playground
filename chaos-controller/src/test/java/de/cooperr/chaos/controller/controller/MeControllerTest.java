@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static de.cooperr.chaos.controller.config.AutheliaHeaders.admin;
+import static de.cooperr.chaos.controller.config.AutheliaHeaders.userWithoutGroups;
 import static de.cooperr.chaos.controller.config.AutheliaHeaders.viewer;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -34,6 +35,14 @@ class MeControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.name").value("prof"))
                 .andExpect(jsonPath("$.admin").value(true));
+    }
+
+    @Test
+    void getCurrentUser_noGroupsHeader_returnsNotAdmin() throws Exception {
+        mockMvc.perform(get("/me").with(userWithoutGroups("guest")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("guest"))
+                .andExpect(jsonPath("$.admin").value(false));
     }
 
     @Test

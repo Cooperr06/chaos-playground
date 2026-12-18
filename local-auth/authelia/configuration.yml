@@ -1,20 +1,45 @@
-# Local Authelia (docs/local-auth.md). Secrets come from files, see AUTHELIA_*_FILE in docker-compose.auth.yml.
+# Local Authelia, as close as possible to the homelab (docs/local-auth.md, task 2).
+# Secrets come from files, see AUTHELIA_*_FILE in docker-compose.auth.yml.
 server:
   address: 'tcp://:9091/'
+  # the container is read-only and cannot write /app/.healthcheck.env, the healthcheck in Compose asks /api/health
+  disable_healthcheck: true
+  # ForwardAuth accepts only the session cookie, no Authorization header
+  endpoints:
+    authz:
+      forward-auth:
+        implementation: 'ForwardAuth'
+        authn_strategies:
+          - name: 'CookieSession'
+
+# only internal networks, no NTP server reachable
+ntp:
+  disable_startup_check: true
 
 authentication_backend:
+  password_reset:
+    disable: true
+  password_change:
+    disable: true
   file:
     # not in the repo, created once per machine (docs/local-auth.md)
     path: '/config/users_database.yml'
 
 session:
+  name: 'authelia_session'
+  inactivity: '15m'
+  expiration: '1h'
+  remember_me: '1M'
   cookies:
     - domain: 'local.cooperr.de'
       authelia_url: 'https://auth.local.cooperr.de'
-  # without it the sessions live in memory and every restart logs everyone out
+  # without it the sessions live in memory and every restart logs everyone out;
+  # the key is called redis because Authelia names it so, the server is Valkey
   redis:
-    host: 'redis'
+    host: 'authelia-valkey'
     port: 6379
+    username: 'authelia'
+    database_index: 0
 
 storage:
   local:
@@ -27,9 +52,11 @@ notifier:
 access_control:
   default_policy: 'deny'
   rules:
-    # no bypass for this domain: with bypass, Remote-* headers sent by the client would reach the controller
+    # no bypass for this domain: with bypass, Remote-* headers sent by the client would reach the controller;
+    # other groups (gamers, nodes) are denied; one_factor for all three locally, the homelab has two_factor for admins and viewers
     - domain: 'chaosplayground.local.cooperr.de'
       policy: 'one_factor'
       subject:
-        - 'group:chaos-viewer'
-        - 'group:chaos-admin'
+        - 'group:profs'
+        - 'group:admins'
+        - 'group:viewers'

@@ -48,7 +48,7 @@ A2. **Authelia-Zugriffsregel** in `configuration.yml`, nur für diese Domain, ke
            - 'group:viewers'
    ```
 
-A3. **Controller:** in `docker-compose.auth.yml` zusätzlich `CHAOSCONTROLLER_AUTH_ADMINGROUPS: admins,profs`.
+A3. **Controller:** keine Änderung in `docker-compose.auth.yml` nötig, `admins` und `profs` sind der Standard in `application.yaml`.
 
 A4. **Weitere Authelia-Einstellungen wie im Homelab** (`configuration.yml`):
    ```
@@ -87,13 +87,14 @@ A4. **Weitere Authelia-Einstellungen wie im Homelab** (`configuration.yml`):
    - `disable_healthcheck`: Mit `read_only: true` kann Authelia die Datei `/app/.healthcheck.env` nicht schreiben, der Healthcheck in Compose fragt stattdessen `/api/health` direkt ab.
    - `CookieSession` als einzige Strategie: ForwardAuth akzeptiert nur das Session-Cookie, keinen `Authorization`-Header.
    - `ntp.disable_startup_check`: Authelia hängt nur an internen Netzen und erreicht keinen NTP-Server.
+   - Die Variable `AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET_FILE` entfällt wie im Homelab, weil das Zurücksetzen des Passworts abgeschaltet ist. `local-auth/secrets/jwt_secret` wird nicht mehr gelesen.
    - Das Valkey-Passwort kommt per `AUTHELIA_SESSION_REDIS_PASSWORD_FILE: /secrets/valkey_password`, nicht in die Datei. `session.redis` und `AUTHELIA_SESSION_REDIS_PASSWORD_FILE` heißen so, weil Authelia die Namen vorgibt (wie im Homelab).
    - `default_redirection_url` aus dem Homelab (`https://home.cooperr.de`) entfällt lokal, es gibt keine Startseite.
 
 A5. **Authelia-Container:** Image `ghcr.io/authelia/authelia:4.39.28` (statt Docker Hub, gleiche Version wie im Homelab), `user: "1000:1000"`, `read_only: true`, `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, `tmpfs` für `/tmp` und `/data` (wie bisher mit `uid=1000,gid=1000`), Healthcheck wie im Homelab:
    ```
    healthcheck:
-     test: [CMD, wget, -q, --tries=1, --spider, http://127.0.0.1:9091/api/health]
+     test: [CMD, wget, -q, --tries=1, --spider, "http://127.0.0.1:9091/api/health"]
      interval: 30s
      timeout: 5s
      retries: 3
@@ -101,7 +102,7 @@ A5. **Authelia-Container:** Image `ghcr.io/authelia/authelia:4.39.28` (statt Doc
    ```
    `depends_on` auf Valkey mit `condition: service_healthy`.
 
-A6. **Valkey statt Redis:** Dienst `authelia-valkey`, Container `chaos-playground-authelia-valkey`, Image `valkey/valkey:9.2.2-alpine`, `user: "1000:1000"`, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, `tmpfs: /tmp`, benanntes Volume `authelia-sessions` auf `/data`. Befehl wie im Homelab:
+A6. **Valkey statt Redis:** Dienst `authelia-valkey`, Container `chaos-playground-authelia-valkey`, Image `valkey/valkey:9.2.2-alpine`, `user: "1000:1000"`, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, `tmpfs: /tmp`, neues benanntes Volume `authelia-valkey` auf `/data` (statt `authelia-sessions`, damit keine Redis-Dateien darin liegen). Befehl wie im Homelab:
    ```
    command:
      - valkey-server
@@ -121,8 +122,13 @@ A6. **Valkey statt Redis:** Dienst `authelia-valkey`, Container `chaos-playgroun
      - --aclfile
      - /secrets/valkey.acl
    ```
-   Healthcheck `[CMD, valkey-cli, ping]` (15s, 3s, 3 Versuche, `start_period: 5s`). ACL-Datei `local-auth/secrets/valkey.acl` (git-ignoriert über `local-auth/secrets/`) mit derselben Struktur wie die Datei im Homelab: Benutzer `default` darf nur `ping` (für den Healthcheck), Benutzer `authelia` mit Passwort. Das Passwort steht im Klartext auch in `local-auth/secrets/valkey_password`.
-   - Zu prüfen (in Claudes Sandbox nicht möglich, kein Docker-Zugriff): Ein neues benanntes Volume übernimmt Besitzer und Rechte von `/data` aus dem Image. Gehört `/data` dort nicht `1000`, kann Valkey nicht schreiben (`Permission denied` im Log). Dann den Besitzer im Image mit `docker run --rm --entrypoint sh valkey/valkey:9.2.2-alpine -c 'ls -ldn /data'` nachsehen und `user` entsprechend setzen. Das alte Volume vorher mit `docker compose ... down -v` entfernen, die Redis-Daten sind mit Valkey ohnehin nicht gewollt.
+   Healthcheck `[CMD, valkey-cli, ping]` (15s, 3s, 3 Versuche, `start_period: 5s`). ACL-Datei `local-auth/secrets/valkey.acl` (git-ignoriert über `local-auth/secrets/`) mit derselben Struktur wie die Datei im Homelab: Benutzer `default` darf nur `ping` (für den Healthcheck), Benutzer `authelia` mit Passwort. Das Passwort steht im Klartext auch in `local-auth/secrets/valkey_password`. Format (https://valkey.io/topics/acl/, gelesen am 2026-12-18: `user <username> ... acl rules ...`, `><password>` "Add this password to the list of valid passwords for the user"):
+   ```
+   user default on nopass -@all +ping
+   user authelia on >PASSWORT ~* &* +@all
+   ```
+   Die Rechte von `authelia` im Homelab stehen nicht im Homelab-Repo, lokal darf der Benutzer alle Befehle.
+   - Zu prüfen (in Claudes Sandbox nicht möglich, kein Docker-Zugriff): Ein neues benanntes Volume übernimmt Besitzer und Rechte von `/data` aus dem Image. Gehört `/data` dort nicht `1000`, kann Valkey nicht schreiben (`Permission denied` im Log). Dann den Besitzer im Image mit `docker run --rm --entrypoint sh valkey/valkey:9.2.2-alpine -c 'ls -ldn /data'` nachsehen und `user` entsprechend setzen. Das alte Volume `chaos-playground_authelia-sessions` wird nicht mehr gebraucht und kann mit `docker volume rm` weg.
 
 A7. **Traefik-Container:** Image `traefik:v3.8.3`, `user: "1000:1000"`, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, `tmpfs: /tmp`, Port `127.0.0.1:443:8443` (nicht-root lauscht im Container auf `8443` wie im Homelab), Healthcheck `[CMD, traefik, healthcheck, --ping]`.
    - Zu prüfen: Traefik kann als `1000` die Zertifikatsdateien unter `local-auth/traefik/certs/` lesen (sonst Fehler beim Laden von `local.key` im Log).
@@ -200,7 +206,7 @@ A12. **README:** "Redis" in der Liste unter "Plan" durch "Valkey" ersetzen, Einr
 
 1. In der Schleife für die Secrets zusätzlich `valkey_password` erzeugen, danach `local-auth/secrets/valkey.acl` anlegen (Struktur siehe A6).
 2. Vier Hashes erzeugen (Befehl unter Feature 9) und `users_database.yml` nach A1 neu schreiben.
-3. Einmal `docker compose -f docker-compose.yml -f docker-compose.auth.yml down -v`, damit das alte Redis-Volume weg ist.
+3. Das alte Volume entfernen: `docker volume rm chaos-playground_authelia-sessions`.
 
 ### Akzeptanzkriterien
 

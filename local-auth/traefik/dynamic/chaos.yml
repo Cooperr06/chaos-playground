@@ -1,9 +1,23 @@
 # Routes and login check of the local Traefik (docs/local-auth.md)
 # fixed self-signed certificate (docs/local-auth.md): the browser exception survives restarts of Traefik,
 # with the generated default certificate it would be a new one each time
+# security-headers, public-ratelimit and authelia-forwardauth: names and values as in the homelab
 http:
   middlewares:
-    authelia:
+    security-headers:
+      headers:
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+        contentTypeNosniff: true
+        customFrameOptionsValue: SAMEORIGIN
+        referrerPolicy: strict-origin-when-cross-origin
+
+    public-ratelimit:
+      rateLimit:
+        average: 60
+        burst: 120
+
+    authelia-forwardauth:
       forwardAuth:
         address: http://authelia:9091/api/authz/forward-auth
         # replace headers of the same name sent by the client, the controller trusts these two
@@ -18,8 +32,11 @@ http:
       rule: Host(`chaosplayground.local.cooperr.de`) && !PathPrefix(`/actuator`) && !PathPrefix(`/grafana`)
       entryPoints:
         - websecure
+      # rate limit before the request to Authelia
       middlewares:
-        - authelia
+        - security-headers
+        - public-ratelimit
+        - authelia-forwardauth
       service: chaos-controller
       tls: {}
     grafana:
@@ -27,13 +44,18 @@ http:
       entryPoints:
         - websecure
       middlewares:
-        - authelia
+        - security-headers
+        - public-ratelimit
+        - authelia-forwardauth
       service: grafana
       tls: {}
     authelia:
       rule: Host(`auth.local.cooperr.de`)
       entryPoints:
         - websecure
+      middlewares:
+        - security-headers
+        - public-ratelimit
       service: authelia
       tls: {}
 
@@ -59,6 +81,10 @@ http:
           - url: http://authelia:9091
 
 tls:
+  options:
+    default:
+      minVersion: VersionTLS12
+      sniStrict: true
   stores:
     default:
       defaultCertificate:

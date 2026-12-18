@@ -6,7 +6,7 @@ Auf dem Pi sind der `chaos-controller` und Grafana öffentlich erreichbar, beide
 
 1. Der Browser ruft `https://chaosplayground.cooperr.de/...` auf. Traefik fragt vor jeder Anfrage bei Authelia nach (`/api/authz/forward-auth`, im Docker-Netz, nicht über den Browser).
 2. Keine gültige Session: Authelia leitet auf das eigene Anmeldeportal um, danach zurück zur aufgerufenen Seite.
-3. Gültige Session: Traefik reicht die Anfrage an den Controller weiter und setzt dabei die Header aus der Antwort von Authelia, unter anderem `Remote-User` (Benutzername) und `Remote-Groups` (Gruppen, durch Komma getrennt, z. B. `chaos-admin,dev`).
+3. Gültige Session: Traefik reicht die Anfrage an den Controller weiter und setzt dabei die Header aus der Antwort von Authelia, unter anderem `Remote-User` (Benutzername) und `Remote-Groups` (Gruppen, durch Komma getrennt, z. B. `profs,viewers`).
 
 Quellen, gelesen am 2026-11-20 (Stand der Seiten 2026-09-25):
 
@@ -19,19 +19,17 @@ Grafana braucht keine Änderung: Traefik schützt `/grafana` mit derselben Middl
 
 | Gruppe in Authelia | Rolle im Controller | Darf |
 |---|---|---|
-| `chaos-viewer` | `VIEWER` | Seite, Dashboard und alle `GET`-Endpunkte |
-| `chaos-admin` | `ADMIN` | zusätzlich Chaos setzen, Container steuern, Last ändern |
+| `admins` oder `profs` | `ADMIN` (dazu `VIEWER`) | zusätzlich Chaos setzen, Container steuern, Last ändern |
+| jede andere oder keine | `VIEWER` | Seite, Dashboard und alle `GET`-Endpunkte |
 
-Wer in beiden Gruppen ist, ist `ADMIN`. Andere Gruppen werden ignoriert.
+Wer überhaupt angemeldet sein darf, entscheidet Authelia: Für die Domain lässt die Regel nur `profs`, `admins` und `viewers` durch (`docs/homelab-integration.md`). Der Controller gibt jedem, der mit `Remote-User` ankommt, mindestens `VIEWER`, auch ohne `Remote-Groups`.
 
-Die Gruppennamen sind einstellbar, damit das Homelab auch schon bestehende Gruppen verwenden kann: `chaos-controller.auth.admin-group` und `chaos-controller.auth.viewer-group` (Record `AuthProperties`), Standard in `application.yaml` sind die Namen aus der Tabelle. In Compose als `CHAOSCONTROLLER_AUTH_ADMINGROUP` und `CHAOSCONTROLLER_AUTH_VIEWERGROUP`. Header- und Rollennamen bleiben Konstanten, sie sind durch Authelia bzw. den Code festgelegt.
-
-> **Geplante Homelab-Anpassung:** Im Homelab existiert keine `chaos-viewer`-Gruppe; stattdessen sollen `admins` und `profs` die Rolle `ADMIN` erhalten und jeder andere authentifizierte Benutzer (auch ohne passende Gruppe oder ohne `Remote-Groups`) automatisch `VIEWER`. Die nötige Umstellung von `AuthProperties` und `SecurityConfig` auf eine `admin-groups`-Liste mit Standardrolle `VIEWER` ist in `docs/homelab-integration.md` beschrieben.
+Die Admin-Gruppen sind einstellbar: `chaos-controller.auth.admin-groups` (Liste, Record `AuthProperties`), Standard in `application.yaml` sind `admins` und `profs`, wie im Homelab. In Compose als `CHAOSCONTROLLER_AUTH_ADMINGROUPS` (kommagetrennt), nur nötig, wenn die Gruppen anders heißen. Header- und Rollennamen bleiben Konstanten, sie sind durch Authelia bzw. den Code festgelegt.
 
 ## Features
 
 1. Abhängigkeiten in der `pom.xml` des Controllers: `spring-boot-starter-security` und (Scope `test`) `spring-boot-starter-security-test`, Versionen kommen aus dem BOM von Boot 4.1.1 (Spring Security 7.1.1). Danach in IntelliJ Maven neu laden, das lädt die Jars nach `~/.m2`.
-2. Anmeldung aus den Headern: `Remote-User` ist der Name, `Remote-Groups` wird am Komma getrennt, Leerzeichen um die Namen werden entfernt, daraus entstehen die Rollen nach der Tabelle oben. Fehlt `Remote-User` oder `Remote-Groups`, ist niemand angemeldet.
+2. Anmeldung aus den Headern: `Remote-User` ist der Name, `Remote-Groups` wird am Komma getrennt, Leerzeichen um die Namen werden entfernt, daraus entstehen die Rollen nach der Tabelle oben. Fehlt `Remote-User` oder ist er leer, ist niemand angemeldet. Fehlt `Remote-Groups`, ist der Benutzer `VIEWER`: Der Filter liefert dann eine leere Gruppenliste statt `null`, weil `PreAuthenticatedAuthenticationProvider` eine Anmeldung ohne Credentials ablehnt (Spring Security 7.1.1, `authenticate`).
 3. Regeln, in dieser Reihenfolge:
    - `GET /actuator/health` und `GET /actuator/prometheus`: ohne Anmeldung. Prometheus und der Smoke-Test der CI rufen den Controller direkt im Docker-Netz auf, ohne Traefik und ohne Header. Von außen ist `/actuator` gesperrt, das macht Traefik (siehe `docs/local-auth.md`): Öffentlich erreichbar ist nur das Dashboard.
    - `POST /services/**` und `POST /load`: nur `ADMIN`.
@@ -104,18 +102,19 @@ Authelia setzt sein Cookie mit `SameSite=Lax` (https://www.authelia.com/configur
 
 ## Tests (Akzeptanzkriterien)
 
-- Die bestehenden `@WebMvcTest`-Klassen laufen weiter. `@WebMvcTest` lädt keine `@Configuration`-Klassen, ohne Weiteres gilt dort die Standard-Security von Boot (alles gesperrt). Deshalb `@Import(SecurityConfig.class)` an jede `@WebMvcTest`-Klasse, und die Anfragen schicken die Header mit (`.header("Remote-User", "prof").header("Remote-Groups", "chaos-admin")`). `POST`s brauchen zusätzlich `.with(csrf())`, statisch importiert aus `org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors`.
+- Die bestehenden `@WebMvcTest`-Klassen laufen weiter. `@WebMvcTest` lädt keine `@Configuration`-Klassen, ohne Weiteres gilt dort die Standard-Security von Boot (alles gesperrt). Deshalb `@Import(SecurityConfig.class)` an jede `@WebMvcTest`-Klasse, und die Anfragen schicken die Header mit (`AutheliaHeaders.admin()`, `viewer()`, `user(name, groups)`, `userWithoutGroups(name)`). `POST`s brauchen zusätzlich `.with(csrf())`, statisch importiert aus `org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors`.
 - `SecurityConfigTest` (`@WebMvcTest({ServiceController.class, LoadController.class})`, `@Import(SecurityConfig.class)`, Service gemockt):
-  - `getServices_noUserHeader_returnsUnauthorized`
+  - `getServices_noUserHeader_returnsUnauthorized`, `getServices_emptyUserHeader_returnsUnauthorized`
+  - `getServices_noGroupsHeader_returnsOk`
   - `getServices_viewer_returnsOk`
-  - `getServices_unknownGroupOnly_returnsForbidden`
-  - `stop_viewer_returnsForbidden`, der Service wird nicht aufgerufen (`verify(..., never())`)
-  - `stop_admin_returnsOk`
-  - `stop_adminInSeveralGroups_returnsOk` mit `Remote-Groups: dev, chaos-admin`
+  - `getServices_unknownGroupOnly_returnsOk` mit `Remote-Groups: gamers`
+  - `stop_viewer_returnsForbidden`, `stop_unknownGroupOnly_returnsForbidden`, `stop_noGroupsHeader_returnsForbidden`, der Service wird jeweils nicht aufgerufen (`verify(..., never())`)
+  - `stop_admin_returnsOk` (`profs`), `stop_adminsGroup_returnsOk` (`admins`)
+  - `stop_adminInSeveralGroups_returnsOk` mit `Remote-Groups: viewers, profs`
   - `stop_adminWithoutCsrfToken_returnsForbidden`
   - `updateLoad_viewer_returnsForbidden`
-- `MeControllerTest`: `viewer` liefert `admin` `false`, `admin` liefert `true`, ohne Header `401`.
-- `contextLoads` läuft weiter, `verify` beim Root ist grün, der Smoke-Test der CI ist grün. Er ruft den Controller direkt auf, ohne Traefik, und schickt `Remote-User` und `Remote-Groups` deshalb selbst mit. `POST`s holen sich vorher per `GET /me` das Cookie `XSRF-TOKEN` und schicken es als `X-XSRF-TOKEN` zurück, wie `app.js`. Ein eigener Schritt prüft im fertigen Container: ohne Header `401`, als `chaos-viewer` `403`, als `chaos-admin` ohne Token `403`.
+- `MeControllerTest`: `viewer` liefert `admin` `false`, `admin` liefert `true`, ohne `Remote-Groups` `false`, ohne Header `401`.
+- `contextLoads` läuft weiter, `verify` beim Root ist grün, der Smoke-Test der CI ist grün. Er ruft den Controller direkt auf, ohne Traefik, und schickt `Remote-User` und `Remote-Groups` deshalb selbst mit. `POST`s holen sich vorher per `GET /me` das Cookie `XSRF-TOKEN` und schicken es als `X-XSRF-TOKEN` zurück, wie `app.js`. Ein eigener Schritt prüft im fertigen Container: ohne Header `401`, `GET` als `gamers` `200`, `POST` als `gamers` und als `viewers` `403`, als `admins` ohne Token `403`.
 
 ## Manuell prüfen
 
@@ -123,9 +122,9 @@ Nach `docker compose up --build`, direkt gegen den Controller, ohne Traefik (`12
 
 ```
 curl -i localhost:8090/services
-curl -i localhost:8090/services -H 'Remote-User: guest' -H 'Remote-Groups: chaos-viewer'
-curl -i localhost:8090/me -H 'Remote-User: prof' -H 'Remote-Groups: chaos-admin'
-curl -i -X POST localhost:8090/services/payment-service/stop -H 'Remote-User: guest' -H 'Remote-Groups: chaos-viewer'
+curl -i localhost:8090/services -H 'Remote-User: guest' -H 'Remote-Groups: viewers'
+curl -i localhost:8090/me -H 'Remote-User: prof' -H 'Remote-Groups: profs'
+curl -i -X POST localhost:8090/services/payment-service/stop -H 'Remote-User: guest' -H 'Remote-Groups: viewers'
 curl -i localhost:8090/actuator/health
 ```
 

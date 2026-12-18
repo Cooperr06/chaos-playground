@@ -30,10 +30,12 @@ chaos-controller:
       container: chaos-playground-inventory
       url: http://localhost:8081
 
-  # Authelia groups (header Remote-Groups) that get the roles, the homelab may use its own groups
+  # Authelia groups (header Remote-Groups) whose members get the role admin, every other logged-in user is a viewer;
+  # which groups may log in at all is decided by Authelia
   auth:
-    admin-group: chaos-admin
-    viewer-group: chaos-viewer
+    admin-groups:
+      - admins
+      - profs
 
 management:
   endpoints:

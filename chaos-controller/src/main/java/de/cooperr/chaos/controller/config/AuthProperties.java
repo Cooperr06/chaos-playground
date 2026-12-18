@@ -2,12 +2,13 @@ package de.cooperr.chaos.controller.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.util.List;
+
 /**
- * Which Authelia groups get which role in the controller, so existing groups of the homelab can be used.
+ * Which Authelia groups may change chaos, containers and load. Every other logged-in user may only look.
  *
- * @param adminGroup  members may change chaos, containers and load, e.g. {@code chaos-admin}
- * @param viewerGroup members may only look, e.g. {@code chaos-viewer}
+ * @param adminGroups groups whose members get the role admin, e.g. {@code admins} and {@code profs}
  */
 @ConfigurationProperties("chaos-controller.auth")
-public record AuthProperties(String adminGroup, String viewerGroup) {
+public record AuthProperties(List<String> adminGroups) {
 }

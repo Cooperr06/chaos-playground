@@ -19,6 +19,7 @@ import java.util.List;
 
 import static de.cooperr.chaos.controller.config.AutheliaHeaders.admin;
 import static de.cooperr.chaos.controller.config.AutheliaHeaders.user;
+import static de.cooperr.chaos.controller.config.AutheliaHeaders.userWithoutGroups;
 import static de.cooperr.chaos.controller.config.AutheliaHeaders.viewer;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -47,9 +48,17 @@ class SecurityConfigTest {
     }
 
     @Test
-    void getServices_noGroupsHeader_returnsUnauthorized() throws Exception {
-        mockMvc.perform(get("/services").header(SecurityConfig.USER_HEADER, "guest"))
+    void getServices_emptyUserHeader_returnsUnauthorized() throws Exception {
+        mockMvc.perform(get("/services").with(user("", "admins")))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void getServices_noGroupsHeader_returnsOk() throws Exception {
+        when(chaosControlService.getServices()).thenReturn(List.of());
+
+        mockMvc.perform(get("/services").with(userWithoutGroups("guest")))
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -61,9 +70,27 @@ class SecurityConfigTest {
     }
 
     @Test
-    void getServices_unknownGroupOnly_returnsForbidden() throws Exception {
-        mockMvc.perform(get("/services").with(user("guest", "dev")))
+    void getServices_unknownGroupOnly_returnsOk() throws Exception {
+        when(chaosControlService.getServices()).thenReturn(List.of());
+
+        mockMvc.perform(get("/services").with(user("guest", "gamers")))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void stop_unknownGroupOnly_returnsForbidden() throws Exception {
+        mockMvc.perform(post("/services/{name}/stop", PAYMENT).with(user("guest", "gamers")).with(csrf()))
                 .andExpect(status().isForbidden());
+
+        verify(chaosControlService, never()).changeContainer(anyString(), any());
+    }
+
+    @Test
+    void stop_noGroupsHeader_returnsForbidden() throws Exception {
+        mockMvc.perform(post("/services/{name}/stop", PAYMENT).with(userWithoutGroups("guest")).with(csrf()))
+                .andExpect(status().isForbidden());
+
+        verify(chaosControlService, never()).changeContainer(anyString(), any());
     }
 
     @Test
@@ -84,11 +111,20 @@ class SecurityConfigTest {
     }
 
     @Test
+    void stop_adminsGroup_returnsOk() throws Exception {
+        when(chaosControlService.changeContainer(PAYMENT, ContainerAction.STOP))
+                .thenReturn(new ServiceStatus(PAYMENT, ContainerState.EXITED, null));
+
+        mockMvc.perform(post("/services/{name}/stop", PAYMENT).with(user("colin", "admins")).with(csrf()))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void stop_adminInSeveralGroups_returnsOk() throws Exception {
         when(chaosControlService.changeContainer(PAYMENT, ContainerAction.STOP))
                 .thenReturn(new ServiceStatus(PAYMENT, ContainerState.EXITED, null));
 
-        mockMvc.perform(post("/services/{name}/stop", PAYMENT).with(user("prof", "dev, chaos-admin")).with(csrf()))
+        mockMvc.perform(post("/services/{name}/stop", PAYMENT).with(user("prof", "viewers, profs")).with(csrf()))
                 .andExpect(status().isOk());
     }
 

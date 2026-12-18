@@ -216,7 +216,7 @@ jobs:
 
           # GET as admin, prints the body
           controller_get() {
-            curl --silent --fail --show-error --header 'Remote-User: ci' --header 'Remote-Groups: chaos-admin' \
+            curl --silent --fail --show-error --header 'Remote-User: ci' --header 'Remote-Groups: admins' \
               "localhost:8090$1"
           }
 
@@ -243,40 +243,44 @@ jobs:
         run: |
           source "$RUNNER_TEMP/controller.sh"
           expect 401 "$(curl --silent --output /dev/null --write-out '%{http_code}' localhost:8090/services)"
-          expect 403 "$(controller_post chaos-viewer /load '{"ratePerSecond":5}')"
+          # Authelia decides who may log in, every logged-in user may look
+          expect 200 "$(curl --silent --output /dev/null --write-out '%{http_code}' localhost:8090/services \
+            --header 'Remote-User: ci' --header 'Remote-Groups: gamers')"
+          expect 403 "$(controller_post gamers /load '{"ratePerSecond":5}')"
+          expect 403 "$(controller_post viewers /load '{"ratePerSecond":5}')"
           expect 403 "$(curl --silent --output /dev/null --write-out '%{http_code}' --request POST localhost:8090/load \
-            --header 'Remote-User: ci' --header 'Remote-Groups: chaos-admin' \
+            --header 'Remote-User: ci' --header 'Remote-Groups: admins' \
             --header 'Content-Type: application/json' --data '{"ratePerSecond":5}')"
 
       - name: Chaos controller sets load
         run: |
           source "$RUNNER_TEMP/controller.sh"
-          expect 200 "$(controller_post chaos-admin /load '{"ratePerSecond":5}')"
+          expect 200 "$(controller_post admins /load '{"ratePerSecond":5}')"
           load=$(controller_get /load)
-          expect 200 "$(controller_post chaos-admin /load '{"ratePerSecond":0}')"
+          expect 200 "$(controller_post admins /load '{"ratePerSecond":0}')"
           echo "$load"
           expect '{"ratePerSecond":5}' "$load"
 
       - name: Chaos controller sets chaos in payment
         run: |
           source "$RUNNER_TEMP/controller.sh"
-          expect 200 "$(controller_post chaos-admin /services/payment-service/chaos '{"latencyMs":0,"errorRate":1.0}')"
+          expect 200 "$(controller_post admins /services/payment-service/chaos '{"latencyMs":0,"errorRate":1.0}')"
           status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
             --request POST localhost:8080/orders \
             --header 'Content-Type: application/json' \
             --data '{"productId":"watch-1","quantity":1,"totalAmount":99.90}')
-          expect 200 "$(controller_post chaos-admin /services/payment-service/chaos '{"latencyMs":0,"errorRate":0}')"
+          expect 200 "$(controller_post admins /services/payment-service/chaos '{"latencyMs":0,"errorRate":0}')"
           expect 502 "$status"
 
       - name: Chaos controller stops and starts inventory
         run: |
           source "$RUNNER_TEMP/controller.sh"
-          expect 200 "$(controller_post chaos-admin /services/inventory-service/stop)"
+          expect 200 "$(controller_post admins /services/inventory-service/stop)"
           services=$(controller_get /services)
           echo "$services"
           echo "$services" | grep -q '"name":"inventory-service","containerState":"EXITED"' \
             || { echo "expected inventory-service to be EXITED"; exit 1; }
-          expect 200 "$(controller_post chaos-admin /services/inventory-service/start)"
+          expect 200 "$(controller_post admins /services/inventory-service/start)"
           curl --silent --fail --retry 30 --retry-delay 2 --retry-all-errors localhost:8081/actuator/health
           echo
           # the shop may still use connections to the stopped container, so the first orders can fail

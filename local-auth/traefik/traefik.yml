@@ -1,8 +1,32 @@
-# Static configuration of the local Traefik (docs/local-auth.md)
+# Static configuration of the local Traefik, like traefik-public in the homelab
+# without PROXY protocol, ACME, access log and metrics (docs/local-auth.md, task 2)
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+ping:
+  entryPoint: ping
+
 entryPoints:
+  ping:
+    address: 127.0.0.1:8082
+
+  # 8443 instead of 443: Traefik does not run as root
   websecure:
-    address: ":443"
+    address: :8443
+    transport:
+      respondingTimeouts:
+        readTimeout: 0s
+        writeTimeout: 0s
+        idleTimeout: 0s
+    http:
+      # drops request headers whose name has characters other than letters, digits and dashes (e.g. Remote_User)
+      aliasHeadersStrategy: delete
 
 providers:
   file:
     directory: /etc/traefik/dynamic
+    watch: true
+
+log:
+  level: INFO
