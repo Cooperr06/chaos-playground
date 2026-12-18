@@ -45,23 +45,7 @@ Eine eigene `chaos-viewer`-Gruppe gibt es im Homelab nicht. Stattdessen gilt fü
 
 ### Anpassung im `chaos-controller` (umgesetzt 2026-12-18)
 
-Umgesetzt wie unten beschrieben, Standard in `application.yaml` ist `admin-groups: [admins, profs]`, eine Umgebungsvariable ist im Homelab daher nicht nötig. Details: `docs/login.md`.
-
-Stand davor:
-
-Der aktuelle Stand (`AuthProperties` und `SecurityConfig`) unterstützt nur genau **eine** `admin-group` (`String`) sowie **eine** `viewer-group` (`String`), verlangt einen gesetzten `Remote-Groups`-Header (ohne ihn greift der Provider nicht -> `401`) und antwortet bei unbekannten Gruppen mit `403`.
-
-Für die Homelab-Integration sind vor dem Produktiv-Deployment folgende Änderungen im `chaos-controller` nötig:
-
-1. **`AuthProperties` & `application.yaml`:** `chaos-controller.auth.admin-groups` als Liste konfigurierbar machen (`List<String>`, Standard `admins`, `profs` lokal und im Homelab). `viewer-group` entfällt.
-2. **`SecurityConfig`:**
-   - Sobald `Remote-User` vorhanden und nicht leer ist, erhält der angemeldete Benutzer automatisch mindestens die Rolle `VIEWER`, auch dann, wenn `Remote-Groups` fehlt, leer ist oder nur andere Gruppen enthält (Hinweis: `PreAuthenticatedAuthenticationProvider` ruft `UserDetailsService` bei fehlendem Credentials-Header nicht auf; daher entweder auf ein passendes Filter-/Token-Handling achten oder sicherstellen, dass ein leerer/fehlender Gruppen-Header trotzdem `ROLE_VIEWER` ergibt, solange `Remote-User` gültig gesetzt ist).
-   - Enthält `Remote-Groups` (kommagetrennt, getrimmt) mindestens eine Gruppe aus `admin-groups`, erhält der Benutzer zusätzlich `ROLE_ADMIN`.
-3. **Tests & CI nachziehen:**
-   - `SecurityConfigTest`, `MeControllerTest` und den CI-Smoke-Test (`.github/workflows/ci.yml`) anpassen:
-     - Kein `403` mehr auf `GET` für unbekannte oder leere Gruppen (liefert stattdessen `200` als `VIEWER`),
-     - weiterhin `401` ohne `Remote-User`,
-     - weiterhin `403` bei `POST /services/**` und `POST /load` ohne Admin-Gruppe oder ohne gültiges `X-XSRF-TOKEN`.
+Bereits umgesetzt (`4aeea56`): Standard in `application.yaml` ist `admin-groups: [admins, profs]`, jeder über Authelia authentifizierte Benutzer ohne Admin-Gruppe erhält automatisch die Rolle `VIEWER`. Details: `docs/login.md`.
 
 ---
 
@@ -72,8 +56,7 @@ Für die Homelab-Integration sind vor dem Produktiv-Deployment folgende Änderun
   - `/actuator` wird von keinem Router erfasst -> `404`.
   - `Host(`chaosplayground.cooperr.de`) && PathPrefix(`/grafana`)` -> Middlewares `security-headers`, `public-ratelimit`, `authelia-forwardauth` -> `http://grafana:3000`.
   - `Host(`chaosplayground.cooperr.de`) && !PathPrefix(`/actuator`) && !PathPrefix(`/grafana`)` -> Middlewares `security-headers`, `public-ratelimit`, `authelia-forwardauth` -> `http://chaos-controller:8090`.
-  - `security-headers` und `public-ratelimit` sind die bestehenden Middlewares aus `00-middlewares.yaml` (wie bei den anderen öffentlichen Routern). `authelia-forwardauth` fehlt dort noch und wird mit der ersten öffentlichen App angelegt (`forwardAuth.address: http://authelia:9091/api/authz/forward-auth`, `authResponseHeaders: [Remote-User, Remote-Groups]`). Die lokale Testumgebung nutzt dieselben Namen und Werte.
-  - ForwardAuth übergibt `Remote-User` und `Remote-Groups` von Authelia an den Controller und ersetzt gleichnamige Client-Header.
+- **`traefik-public`-Integration:** `traefik-public` (`stacks/traefik-public/pi5/dynamic/00-middlewares.yaml` und `60-chaos-playground.yaml`) bindet `public_chaos` ein, definiert `authelia-forwardauth` (`trustForwardHeader: true`, `maxResponseBodySize: 8192`) und leitet `Remote-User`, `Remote-Groups`, `Remote-Name` sowie `Remote-Email` von Authelia an Controller und Grafana weiter (gleichnamige Client-Header werden ersetzt).
 - **Grafana `tmpfs` & ausgehender Plugin-Download:**
   - `grafana` startet mit `tmpfs: /var/lib/grafana:exec` und `GF_PLUGINS_PREINSTALL_SYNC: prometheus` und lädt beim Start das Prometheus-Datasource-Plugin aus dem Internet nach.
   - Solange das Plugin nicht fest im Image oder auf einem persistenten Volume liegt, benötigt das interne Compose-Standardnetz des Stacks ausgehenden Internetzugang (`internal: false`). Nur das gemeinsame Proxy-Netz `public_chaos` zu `traefik-public` darf `internal: true` sein.
@@ -83,14 +66,9 @@ Für die Homelab-Integration sind vor dem Produktiv-Deployment folgende Änderun
 ## 4. Komodo-Deployment auf dem Pi 5 (GitOps)
 
 - **Fertige `arm64`-Images nutzen:** Die CI (`.github/workflows/ci.yml`) baut und veröffentlicht bereits alle fünf Anwendungsmodule als `linux/arm64`-Images unter `ghcr.io/cooperr06/<modul>:latest` bzw. `:<sha>` (`shop-service`, `inventory-service`, `payment-service`, `load-generator`, `chaos-controller`). Auf dem Pi 5 soll Komodo direkt diese GHCR-Images ziehen, statt auf dem Pi über `build:` mit Maven zu bauen.
-- **Produktions-Compose-Datei (`docker-compose.prod.yml`):** Für Komodo eine eigene Compose-Datei im Repo anlegen (damit `./monitoring/prometheus/prometheus.yml` sowie `./monitoring/grafana/provisioning` und `./monitoring/grafana/dashboards` direkt relativ aus dem geklonten Repo eingebunden werden können) mit folgenden Vorgaben:
-  1. **Keine Host-Ports:** Alle `127.0.0.1:...`-Portfreigaben entfernen; Zugriff läuft ausschließlich über `public_chaos` und `traefik-public`.
-  2. **Externes Netz `public_chaos`:** Nur an `chaos-controller` und `grafana` anbinden.
-  3. **`DOCKER_GID` übergeben:** Für `wollomatic/socket-proxy` wird `DOCKER_GID` über die Komodo-Stack-Umgebung auf die Docker-Gruppe des Hosts gesetzt.
-  4. **Container-Namen beibehalten:** `chaos-playground-payment` und `chaos-playground-inventory` unverändert lassen, weil `wollomatic/socket-proxy` exakt auf diese Namen filtert.
-  5. **Produktive Umgebungsvariablen:**
-     - `CHAOSCONTROLLER_GRAFANAURL=https://chaosplayground.cooperr.de/grafana`
-     - `CHAOSCONTROLLER_LOGOUTURL=https://auth.cooperr.de/logout`
-     - `GF_SERVER_ROOT_URL=https://chaosplayground.cooperr.de/grafana/`
-     - `CHAOSCONTROLLER_AUTH_ADMINGROUPS` nur, wenn die Admin-Gruppen von `admins,profs` abweichen (Standard in `application.yaml`)
+- **Produktions-Compose-Datei (`docker-compose.prod.yml`):** Für Komodo (`[[repo]] chaos-playground`, `[[stack]] chaos-playground-pi5`) live umgesetzt unter Projektname `chaos-playground-pi5`. Bindet `./monitoring/prometheus/prometheus.yml`, `./monitoring/grafana/provisioning` und `./monitoring/grafana/dashboards` direkt aus dem geklonten Repo ein, verzichtet auf `build:` und Host-Ports und verbindet ausschließlich `chaos-controller` und `grafana` mit dem externen `--internal`-Netz `public_chaos`.
+  - **Umgebungsvariablen in Komodo:** `DOCKER_GID=992`, `GRAFANA_URL=https://chaosplayground.cooperr.de/grafana`, `GRAFANA_ROOT_URL=https://chaosplayground.cooperr.de/grafana/`, `LOGOUT_URL=https://auth.cooperr.de/logout`, `ADMIN_GROUPS=admins,profs`, `PUBLIC_CHAOS_NETWORK=public_chaos`.
+- **Pull-CD & Uptime Kuma (`update-chaos-playground`):**
+  - Eine Komodo Action `update-chaos-playground` läuft täglich automatisch als Stage 4 von `nightly-gitops-deploy` (`04:45`) sowie jederzeit manuell per 1-Klick in Komodo. Sie zieht neue Git-Commits/`ghcr.io`-`:latest`-Digests, aktiviert bei Änderungen (oder `FORCE=true`) die Uptime-Kuma-Maintenance (ID `3`), deployt den Stack, wartet auf `(healthy)` von `chaos-controller` und `grafana` und beendet die Maintenance wieder.
+- **DNS:** `chaosplayground.cooperr.de` zeigt per öffentlichem `CNAME` auf `cooperr.de`.
 - **DNS vor dem Produktivstart:** Im öffentlichen DNS muss `chaosplayground.cooperr.de` als `CNAME` auf `cooperr.de` angelegt werden.
