@@ -4,4 +4,5 @@ public enum OrderStatus {
 
     CONFIRMED,
     PAYMENT_PENDING,
+    AVAILABILITY_PENDING,
 }

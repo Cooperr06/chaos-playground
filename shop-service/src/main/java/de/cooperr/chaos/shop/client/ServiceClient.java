@@ -3,7 +3,12 @@ package de.cooperr.chaos.shop.client;
 import de.cooperr.chaos.shop.exception.DownstreamServiceException;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.github.resilience4j.retry.Retry;
+import io.github.resilience4j.retry.RetryRegistry;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
@@ -18,11 +23,15 @@ import java.util.function.Supplier;
  */
 abstract class ServiceClient {
 
+    private static final Logger log = LoggerFactory.getLogger(ServiceClient.class);
+
     private final String service;
 
     protected final RestClient restClient;
 
     private final @Nullable CircuitBreaker circuitBreaker;
+
+    private final @Nullable Retry retry;
 
     /**
      * Creates a client for one downstream service.
@@ -53,9 +62,45 @@ abstract class ServiceClient {
      * @param circuitBreaker the circuit breaker around every call, or {@code null} for unguarded calls
      */
     protected ServiceClient(String service, RestClient restClient, @Nullable CircuitBreaker circuitBreaker) {
+        this(service, restClient, circuitBreaker, null);
+    }
+
+    /**
+     * Creates a client for one downstream service whose calls are guarded by a circuit breaker and
+     * repeated by a retry.
+     *
+     * @param service        the name of the downstream service, used in error messages and logs
+     * @param restClient     the client to use for all requests to the downstream service
+     * @param circuitBreaker the circuit breaker around every attempt, or {@code null} for none
+     * @param retry          the retry around the circuit breaker, or {@code null} for none
+     */
+    protected ServiceClient(String service, RestClient restClient,
+                            @Nullable CircuitBreaker circuitBreaker, @Nullable Retry retry) {
         this.service = service;
         this.restClient = restClient;
         this.circuitBreaker = circuitBreaker;
+        this.retry = retry;
+    }
+
+    /**
+     * Takes the circuit breaker of a service from the registry and logs its state transitions on INFO.
+     */
+    protected static CircuitBreaker circuitBreaker(CircuitBreakerRegistry registry, String service) {
+        CircuitBreaker circuitBreaker = registry.circuitBreaker(service);
+        circuitBreaker.getEventPublisher().onStateTransition(event ->
+                log.info("Circuit breaker {}: {}", event.getCircuitBreakerName(), event.getStateTransition()));
+        return circuitBreaker;
+    }
+
+    /**
+     * Takes the retry of a service from the registry and logs every repetition on DEBUG.
+     */
+    protected static Retry retry(RetryRegistry registry, String service) {
+        Retry retry = registry.retry(service);
+        retry.getEventPublisher().onRetry(event ->
+                log.debug("Retry {}: attempt {} failed, waiting {}",
+                        event.getName(), event.getNumberOfRetryAttempts(), event.getWaitInterval()));
+        return retry;
     }
 
     /**
@@ -67,6 +112,10 @@ abstract class ServiceClient {
      * <p>
      * With a circuit breaker, every failure counts towards opening it. While it is open, the request
      * is not sent at all and a {@link DownstreamServiceException} is thrown right away.
+     * <p>
+     * With a retry, it wraps the circuit breaker (retry outside, breaker inside): every attempt counts in
+     * the breaker, and once the breaker is open the first attempt fails with
+     * {@link CallNotPermittedException}, which the retry does not repeat.
      *
      * @param request the request to execute, returning the response body
      * @param <T>     the type of the response body
@@ -75,11 +124,15 @@ abstract class ServiceClient {
      *                                    breaker is open
      */
     protected <T> T call(Supplier<T> request) {
-        if (circuitBreaker == null) {
-            return execute(request);
+        Supplier<T> call = () -> execute(request);
+        if (circuitBreaker != null) {
+            call = CircuitBreaker.decorateSupplier(circuitBreaker, call);
+        }
+        if (retry != null) {
+            call = Retry.decorateSupplier(retry, call);
         }
         try {
-            return circuitBreaker.executeSupplier(() -> execute(request));
+            return call.get();
         } catch (CallNotPermittedException e) {
             throw new DownstreamServiceException(service, e);
         }

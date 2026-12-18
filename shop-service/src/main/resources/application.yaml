@@ -21,6 +21,9 @@ shop:
   payment-url: http://localhost:8082
   resilience-enabled: false
   payment-timeout: 1s
+  # connect timeout only has to cover a refused or unresolvable connection, the read timeout a paused inventory
+  inventory-connect-timeout: 500ms
+  inventory-timeout: 1s
 
 resilience4j:
   circuitbreaker:
@@ -32,6 +35,28 @@ resilience4j:
         wait-duration-in-open-state: 10s
         permitted-number-of-calls-in-half-open-state: 3
         automatic-transition-from-open-to-half-open-enabled: true
+      inventory-service:
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
+        # an unknown product is a 404 from a working inventory, not a failure
+        ignore-exceptions:
+          - de.cooperr.chaos.shop.exception.ProductNotFoundException
+  retry:
+    instances:
+      inventory-service:
+        # counts the first call: one call and at most two repetitions, waiting 200 ms, then 400 ms
+        max-attempts: 3
+        wait-duration: 200ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        # only technical failures; not ProductNotFoundException (a repetition changes nothing)
+        # and not CallNotPermittedException (the breaker is open, the retry must not run against it)
+        retry-exceptions:
+          - de.cooperr.chaos.shop.exception.DownstreamServiceException
 
 management:
   # own connector and threads: metrics and health stay reachable when all 20 shop threads hang
@@ -40,4 +65,4 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,circuitbreakers,prometheus
+        include: health,circuitbreakers,retries,prometheus

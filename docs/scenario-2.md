@@ -60,11 +60,26 @@ Nicht geprüft, nur erwartet:
 - **Pausierter Container:** Der Verbindungsaufbau klappt, die Antwort bleibt aus. Hier sollte erst der Read-Timeout (1 s) greifen.
 - **Nach dem Neustart:** In der CI schlug die erste Bestellung nach dem Neustart fehl (`docs/chaos-controller.md`). Mit Retry sollte sie im zweiten Versuch klappen. Was genau dort schiefgeht, steht noch aus.
 
+## Umsetzung (Stand 2026-12-18)
+
+Umgesetzt und mit `mvn -o verify` im Root geprüft (alle 6 Module grün, im `shop-service` 35 Tests): Features 1 bis 7, Tests aus den Akzeptanzkriterien, Dashboard (JSON per Skript erzeugt, nicht in Grafana angesehen), CI-Schritt (YAML geparst, nicht in der CI gelaufen).
+
+- Die `RetryRegistry` übernimmt die Instanz `inventory-service` aus der YAML (`ShopServiceApplicationResilientTest`), ebenso die `CircuitBreakerRegistry`.
+- Der Name der Retry-Metrik `resilience4j_retry_calls_total` und die Werte von `kind` stammen aus `AbstractRetryMetrics` (`resilience4j-micrometer` 2.4.0, `FunctionCounter`), nicht aus `/actuator/prometheus`.
+- Das Log "Order failed" (und "Availability pending") nennt jetzt die Ursache (`cause`), wie in `docs/chaos-controller.md` gefordert.
+- Manuelle Demo am 2026-12-18 (10 Bestellungen pro Sekunde, Lager einmal pausiert und einmal gestoppt, jeweils etwa 30 Sekunden, mit dem lokalen Auth-Stack):
+  - `shop-plain`: Beim Pausieren viele `timeout`, beim Stoppen viele `502`. Die Antwortzeit stieg stark, die belegten Threads bis auf 20.
+  - `shop-resilient`: Viele `202`. Der Breaker des Lagers öffnete etwa 8 Sekunden nach dem Pausieren, die Antwortzeit stieg kurz und fiel wieder, solange er offen war. Beim Stoppen öffnete er ebenfalls.
+  - `/actuator/circuitbreakers` auf 9083: `inventory-service` `OPEN` beim Pausieren und beim Stoppen, nach dem Fortsetzen und nach dem Starten wieder `CLOSED`, ohne Eingriff. `payment-service` blieb immer `CLOSED`.
+  - Im Panel "Retries beim Lager" gehen bei offenem Breaker "ohne Retry geklappt" zurück und "gescheitert, nicht wiederholt" steigt: Bei offenem Breaker scheitert schon der erste Versuch mit `CallNotPermittedException`, die der Retry nicht wiederholt (`failed_without_retry` zählt jeden Fehler, der nicht zu `retry-exceptions` gehört, `RetryImpl` in `resilience4j-retry` 2.4.0).
+- Der Retry wird bei 10 Bestellungen pro Sekunde vom Breaker überholt: Nach der Demo stand `resilience4j_retry_calls_total` (aus `/actuator/prometheus`) bei `failed_with_retry` 0 und `successful_with_retry` 0, `failed_without_retry` 1089, `successful_without_retry` 6152. Erklärung (gerechnet, nicht gemessen): Der Breaker öffnet nach 5 Fehlversuchen aller Bestellungen zusammen, bevor eine einzelne Bestellung 3 Fehlversuche gesammelt hat. Ihr nächster Versuch wird abgewiesen und zählt als `failed_without_retry`. Einen kurzen Aussetzer, den der Retry abfängt, zeigt man deshalb bei niedriger Last: Last auf 1 pro Sekunde, Lager 2 bis 3 Sekunden pausieren, erwartet ist `successful_with_retry` größer als 0 (noch nicht ausprobiert). Dass der Retry greift, belegen die Tests in `InventoryClientTest`.
+- Offen: Ob der Fehler beim gestoppten Container sofort oder erst nach einem Timeout kam, ob beim pausierten Container der Read-Timeout greift und ob die erste Bestellung nach dem Neustart klappt. Nicht beobachtet.
+
 ## Dashboard
 
 - Die beiden bestehenden Panels "Aufrufe der Zahlung, mit Schutz" und "Circuit Breaker, mit Schutz" filtern nur auf `job="shop-resilient"`. Mit einem zweiten Breaker im selben Shop würden sie Zahlung und Lager vermischen. Alle Abfragen dort bekommen `name="payment-service"`.
 - Zwei neue Panels für das Lager, nach demselben Muster mit `name="inventory-service"`: Aufrufe des Lagers (erfolgreich, fehlgeschlagen, abgewiesen) und Zustand des Breakers.
-- Ein neues Panel "Wiederholungen beim Lager": `sum by (kind) (rate(resilience4j_retry_calls_total{job="shop-resilient",name="inventory-service"}[$__rate_interval]))`. Die Werte von `kind` sind `successful_without_retry`, `successful_with_retry`, `failed_without_retry` und `failed_with_retry` (`AbstractRetryMetrics` in `resilience4j-micrometer` 2.4.0). Den Namen `resilience4j_retry_calls_total` bitte in `/actuator/prometheus` nachsehen, bevor das Panel gebaut wird.
+- Ein neues Panel "Retries beim Lager": `sum by (kind) (rate(resilience4j_retry_calls_total{job="shop-resilient",name="inventory-service"}[$__rate_interval]))`. Die Werte von `kind` sind `successful_without_retry`, `successful_with_retry`, `failed_without_retry` und `failed_with_retry` (`AbstractRetryMetrics` in `resilience4j-micrometer` 2.4.0). Den Namen `resilience4j_retry_calls_total` bitte in `/actuator/prometheus` nachsehen, bevor das Panel gebaut wird.
 
 ## Docker Compose, Lastgenerator und CI
 

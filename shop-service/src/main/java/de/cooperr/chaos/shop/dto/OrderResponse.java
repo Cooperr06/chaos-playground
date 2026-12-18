@@ -7,8 +7,10 @@ import java.util.UUID;
 /**
  * Result of an order.
  *
- * @param paymentId the payment, or {@code null} if the status is {@link OrderStatus#PAYMENT_PENDING}
+ * @param reservationId the reservation, or {@code null} if the status is {@link OrderStatus#AVAILABILITY_PENDING}
+ * @param paymentId     the payment, or {@code null} if the status is {@link OrderStatus#PAYMENT_PENDING}
+ *                      or {@link OrderStatus#AVAILABILITY_PENDING}
  */
 public record OrderResponse(UUID orderId, String productId, int quantity,
-                            UUID reservationId, @Nullable UUID paymentId, OrderStatus status) {
+                            @Nullable UUID reservationId, @Nullable UUID paymentId, OrderStatus status) {
 }

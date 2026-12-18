@@ -7,6 +7,7 @@ import de.cooperr.chaos.shop.dto.OrderRequest;
 import de.cooperr.chaos.shop.dto.OrderResponse;
 import de.cooperr.chaos.shop.dto.OrderStatus;
 import de.cooperr.chaos.shop.exception.DownstreamServiceException;
+import de.cooperr.chaos.shop.exception.ProductNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -20,6 +21,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class OrderServiceTest {
@@ -40,7 +42,7 @@ class OrderServiceTest {
 
     private static ShopProperties properties(boolean resilienceEnabled) {
         return new ShopProperties("http://inventory-service", "http://payment-service",
-                resilienceEnabled, Duration.ofSeconds(1));
+                resilienceEnabled, Duration.ofSeconds(1), Duration.ofMillis(500), Duration.ofSeconds(1));
     }
 
     @Test
@@ -102,7 +104,7 @@ class OrderServiceTest {
     }
 
     @Test
-    void placeOrder_inventoryFailsWithResilience_throwsDownstreamServiceException() {
+    void placeOrder_inventoryFails_throwsDownstreamServiceException() {
         String productId = "a";
         int quantity = 2;
         OrderRequest request = new OrderRequest(productId, quantity, new BigDecimal("99.90"));
@@ -110,7 +112,38 @@ class OrderServiceTest {
         when(inventoryClient.reserve(productId, quantity))
                 .thenThrow(new DownstreamServiceException("inventory-service", new RuntimeException("connection refused")));
 
-        assertThrows(DownstreamServiceException.class, () -> resilientOrderService.placeOrder(request));
+        assertThrows(DownstreamServiceException.class, () -> orderService.placeOrder(request));
         verify(paymentClient, never()).pay(any(), any());
+    }
+
+    @Test
+    void placeOrder_inventoryFailsWithResilience_returnsAvailabilityPending() {
+        String productId = "a";
+        int quantity = 2;
+        OrderRequest request = new OrderRequest(productId, quantity, new BigDecimal("99.90"));
+
+        when(inventoryClient.reserve(productId, quantity))
+                .thenThrow(new DownstreamServiceException("inventory-service", new RuntimeException("connection refused")));
+
+        OrderResponse response = resilientOrderService.placeOrder(request);
+
+        assertAll(
+                () -> assertEquals(OrderStatus.AVAILABILITY_PENDING, response.status()),
+                () -> assertNull(response.reservationId()),
+                () -> assertNull(response.paymentId())
+        );
+        verifyNoInteractions(paymentClient);
+    }
+
+    @Test
+    void placeOrder_nonExistingProductWithResilience_throwsProductNotFoundException() {
+        String productId = "unknown";
+        int quantity = 2;
+        OrderRequest request = new OrderRequest(productId, quantity, new BigDecimal("99.90"));
+
+        when(inventoryClient.reserve(productId, quantity)).thenThrow(new ProductNotFoundException(productId));
+
+        assertThrows(ProductNotFoundException.class, () -> resilientOrderService.placeOrder(request));
+        verifyNoInteractions(paymentClient);
     }
 }

@@ -146,7 +146,7 @@ docker compose -f docker-compose.yml -f docker-compose.auth.yml down
 
 ## Plan
 
-- **Fertig:** `payment-service`, `inventory-service` und `shop-service` mit Tests, Dockerfiles, Docker Compose, CI-Pipeline mit Images auf `ghcr.io` und Smoke-Test, Chaos-Endpunkt in Zahlung und Lager, Lastgenerator, Chaos-Controller mit Oberfläche und Docker-Zugriff über einen Socket-Proxy, Dashboard mit Prometheus und Grafana, Login über Authelia mit lokaler Testumgebung (Traefik, Authelia, Valkey, angeglichen an das Homelab). Szenario 1 (Timeout, Circuit Breaker und Fallback, zwei Shops nebeneinander, `docs/scenario-1.md`).
+- **Fertig:** `payment-service`, `inventory-service` und `shop-service` mit Tests, Dockerfiles, Docker Compose, CI-Pipeline mit Images auf `ghcr.io` und Smoke-Test, Chaos-Endpunkt in Zahlung und Lager, Lastgenerator, Chaos-Controller mit Oberfläche und Docker-Zugriff über einen Socket-Proxy, Dashboard mit Prometheus und Grafana, Login über Authelia mit lokaler Testumgebung (Traefik, Authelia, Valkey, angeglichen an das Homelab). Szenario 1 (Timeout, Circuit Breaker und Fallback, zwei Shops nebeneinander, `docs/scenario-1.md`). Szenario 2 (Lager fällt aus: Timeouts, Retry, Circuit Breaker und Fallback beim Lager, `docs/scenario-2.md`), im Code umgesetzt, die manuelle Demo steht noch aus.
 - **Als Nächstes:** Betrieb auf dem Pi hinter Traefik und Authelia des Homelabs, Deployment über Komodo.
 - **Danach:** Szenarien 2 bis 4.
 - **Zugang:** Anmeldung über Authelia mit zwei Rollen, `viewer` (nur ansehen) und `admin` (zusätzlich Chaos-Knöpfe), damit Gäste die Demo selbst ausprobieren können.

@@ -6,5 +6,6 @@ import java.time.Duration;
 
 @ConfigurationProperties("shop")
 public record ShopProperties(String inventoryUrl, String paymentUrl,
-                             boolean resilienceEnabled, Duration paymentTimeout) {
+                             boolean resilienceEnabled, Duration paymentTimeout,
+                             Duration inventoryConnectTimeout, Duration inventoryTimeout) {
 }

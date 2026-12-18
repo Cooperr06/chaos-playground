@@ -34,7 +34,7 @@
       "id": 1,
       "type": "timeseries",
       "title": "Anteil beantworteter Bestellungen",
-      "description": "Wie viele Bestellungen eine Antwort bekommen. Auch \"Zahlung wird nachgeholt\" zählt als Antwort, denn die Kundschaft weiß dann, woran sie ist. Wird die Zahlung langsam, fällt der Shop ohne Schutz auf null: Er wartet auf die Zahlung, bis die Kundschaft aufgibt. Der Shop mit Schutz bleibt bei 100 %, weil er nicht ewig wartet.",
+      "description": "Wie viele Bestellungen eine Antwort bekommen. Auch \"Zahlung wird nachgeholt\" und \"Verfügbarkeit wird geprüft\" zählen als Antwort, denn die Kundschaft weiß dann, woran sie ist. Wird die Zahlung oder das Lager langsam, fällt der Shop ohne Schutz auf null: Er wartet auf sie, bis die Kundschaft aufgibt. Der Shop mit Schutz bleibt bei 100 %, weil er nicht ewig wartet.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -443,7 +443,7 @@
       "id": 4,
       "type": "timeseries",
       "title": "Ergebnisse pro Sekunde, mit Schutz",
-      "description": "Was mit jeder Bestellung an den Shop mit Schutz passiert. 201: bestellt und bezahlt. 202: bestellt, die Zahlung wird nachgeholt. Das ist der Plan B, wenn die Zahlung gerade nicht funktioniert. Die Kundschaft bekommt trotzdem sofort eine Antwort.",
+      "description": "Was mit jeder Bestellung an den Shop mit Schutz passiert. 201: bestellt und bezahlt. 202: bestellt, die Zahlung wird nachgeholt. Das ist der Plan B, wenn die Zahlung gerade nicht funktioniert. Das Lager hat einen eigenen Plan B: Der Shop antwortet ebenfalls mit 202, aber \"Verfügbarkeit wird geprüft\", und bezahlt gar nicht erst. Die Kundschaft bekommt trotzdem sofort eine Antwort.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -833,7 +833,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(resilience4j_circuitbreaker_calls_seconds_count{job=\"shop-resilient\",kind=\"successful\"}[$__rate_interval])) > 0",
+          "expr": "sum(rate(resilience4j_circuitbreaker_calls_seconds_count{job=\"shop-resilient\",name=\"payment-service\",kind=\"successful\"}[$__rate_interval])) > 0",
           "legendFormat": "erfolgreich",
           "refId": "A",
           "range": true
@@ -843,7 +843,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(resilience4j_circuitbreaker_calls_seconds_count{job=\"shop-resilient\",kind=\"failed\"}[$__rate_interval])) > 0",
+          "expr": "sum(rate(resilience4j_circuitbreaker_calls_seconds_count{job=\"shop-resilient\",name=\"payment-service\",kind=\"failed\"}[$__rate_interval])) > 0",
           "legendFormat": "fehlgeschlagen",
           "refId": "B",
           "range": true
@@ -853,7 +853,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(resilience4j_circuitbreaker_not_permitted_calls_total{job=\"shop-resilient\"}[$__rate_interval])) > 0",
+          "expr": "sum(rate(resilience4j_circuitbreaker_not_permitted_calls_total{job=\"shop-resilient\",name=\"payment-service\"}[$__rate_interval])) > 0",
           "legendFormat": "abgewiesen",
           "refId": "C",
           "range": true
@@ -950,7 +950,7 @@
       "gridPos": {
         "x": 0,
         "y": 18,
-        "w": 24,
+        "w": 12,
         "h": 4
       },
       "targets": [
@@ -959,7 +959,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(resilience4j_circuitbreaker_state{job=\"shop-resilient\",state=\"half_open\"}) * 1 + max(resilience4j_circuitbreaker_state{job=\"shop-resilient\",state=\"open\"}) * 2",
+          "expr": "max(resilience4j_circuitbreaker_state{job=\"shop-resilient\",name=\"payment-service\",state=\"half_open\"}) * 1 + max(resilience4j_circuitbreaker_state{job=\"shop-resilient\",name=\"payment-service\",state=\"open\"}) * 2",
           "legendFormat": "Zahlung",
           "refId": "A",
           "range": true
@@ -1026,6 +1026,374 @@
         },
         "tooltip": {
           "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "state-timeline",
+      "title": "Circuit Breaker des Lagers, mit Schutz",
+      "description": "Die Sicherung zwischen Shop und Lager, wie die bei der Zahlung. Geschlossen: Reservierungen laufen normal. Schlagen zu viele fehl, springt sie auf offen: Der Shop fragt das Lager nicht mehr und antwortet sofort mit \"Verfügbarkeit wird geprüft\". Nach 10 Sekunden ist sie kurz halb offen und lässt ein paar Proben durch. Klappen die, schließt sie wieder, sonst bleibt sie offen. Ein unbekanntes Produkt zählt nicht als Fehler.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(resilience4j_circuitbreaker_state{job=\"shop-resilient\",name=\"inventory-service\",state=\"half_open\"}) * 1 + max(resilience4j_circuitbreaker_state{job=\"shop-resilient\",name=\"inventory-service\",state=\"open\"}) * 2",
+          "legendFormat": "Lager",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#5A6873"
+          },
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -0.5,
+                "to": 0.5,
+                "result": {
+                  "text": "geschlossen",
+                  "color": "#2E8B57",
+                  "index": 0
+                }
+              }
+            },
+            {
+              "type": "range",
+              "options": {
+                "from": 0.5,
+                "to": 1.5,
+                "result": {
+                  "text": "halb offen",
+                  "color": "#D99A00",
+                  "index": 1
+                }
+              }
+            },
+            {
+              "type": "range",
+              "options": {
+                "from": 1.5,
+                "to": 2.5,
+                "result": {
+                  "text": "offen",
+                  "color": "#C23B2E",
+                  "index": 2
+                }
+              }
+            }
+          ],
+          "custom": {
+            "fillOpacity": 80,
+            "lineWidth": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "auto",
+        "mergeValues": true,
+        "rowHeight": 0.8,
+        "alignValue": "left",
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Aufrufe des Lagers, mit Schutz",
+      "description": "Was der Shop mit Schutz mit jeder Reservierung beim Lager macht, jeder Versuch einzeln gezählt (auch die Retries). Erfolgreich: Lager hat rechtzeitig bestätigt. Fehlgeschlagen: Fehler oder nach 1 Sekunde keine Antwort. Abgewiesen: Lager gar nicht erst angefragt, weil es gerade als kaputt gilt. Das schont das Lager und spart der Kundschaft das Warten.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 12,
+        "h": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(resilience4j_circuitbreaker_calls_seconds_count{job=\"shop-resilient\",name=\"inventory-service\",kind=\"successful\"}[$__rate_interval])) > 0",
+          "legendFormat": "erfolgreich",
+          "refId": "A",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(resilience4j_circuitbreaker_calls_seconds_count{job=\"shop-resilient\",name=\"inventory-service\",kind=\"failed\"}[$__rate_interval])) > 0",
+          "legendFormat": "fehlgeschlagen",
+          "refId": "B",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(resilience4j_circuitbreaker_not_permitted_calls_total{job=\"shop-resilient\",name=\"inventory-service\"}[$__rate_interval])) > 0",
+          "legendFormat": "abgewiesen",
+          "refId": "C",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "erfolgreich"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#2E8B57"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fehlgeschlagen"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#C23B2E"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "abgewiesen"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#D99A00"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Retries beim Lager, mit Schutz",
+      "description": "Wie oft eine Bestellung das Lager mehrfach fragen musste (Retry: dieselbe Anfrage noch einmal, bis zu zweimal mit kurzer Wartezeit). Ohne Retry geklappt: beim ersten Mal. Mit Retry geklappt: ein kurzer Aussetzer, der zweite oder dritte Versuch hat geholfen. Gescheitert nach Retries: auch der dritte Versuch ging schief, die Bestellung bekommt \"Verfügbarkeit wird geprüft\". Gescheitert, nicht wiederholt: Ein Retry hätte nichts gebracht oder wäre falsch gewesen, vor allem weil die Sicherung offen ist und der Shop das Lager gar nicht erst fragt. So kommt die Antwort sofort.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 22,
+        "w": 12,
+        "h": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(resilience4j_retry_calls_total{job=\"shop-resilient\",name=\"inventory-service\",kind=\"successful_without_retry\"}[$__rate_interval])) > 0",
+          "legendFormat": "ohne Retry geklappt",
+          "refId": "A",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(resilience4j_retry_calls_total{job=\"shop-resilient\",name=\"inventory-service\",kind=\"successful_with_retry\"}[$__rate_interval])) > 0",
+          "legendFormat": "mit Retry geklappt",
+          "refId": "B",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(resilience4j_retry_calls_total{job=\"shop-resilient\",name=\"inventory-service\",kind=\"failed_with_retry\"}[$__rate_interval])) > 0",
+          "legendFormat": "gescheitert nach Retries",
+          "refId": "C",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(resilience4j_retry_calls_total{job=\"shop-resilient\",name=\"inventory-service\",kind=\"failed_without_retry\"}[$__rate_interval])) > 0",
+          "legendFormat": "gescheitert, nicht wiederholt",
+          "refId": "D",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ohne Retry geklappt"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#2E8B57"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mit Retry geklappt"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#D99A00"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "gescheitert nach Retries"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#C23B2E"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "gescheitert, nicht wiederholt"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#7A1F17"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
         }
       }
     }

@@ -280,21 +280,32 @@ jobs:
           echo "$services"
           echo "$services" | grep -q '"name":"inventory-service","containerState":"EXITED"' \
             || { echo "expected inventory-service to be EXITED"; exit 1; }
+          # only the resilient shop: the plain shop has no timeout and can hang for minutes
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 \
+            --request POST localhost:8083/orders \
+            --header 'Content-Type: application/json' \
+            --data '{"productId":"watch-1","quantity":1,"totalAmount":99.90}' || true)
+          expect 202 "$status"
           expect 200 "$(controller_post admins /services/inventory-service/start)"
           curl --silent --fail --retry 30 --retry-delay 2 --retry-all-errors localhost:8081/actuator/health
           echo
-          # the shop may still use connections to the stopped container, so the first orders can fail
-          for attempt in $(seq 1 10); do
-            status=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 \
-              --request POST localhost:8080/orders \
-              --header 'Content-Type: application/json' \
-              --data '{"productId":"watch-1","quantity":1,"totalAmount":99.90}' || true)
-            echo "attempt $attempt: $status"
-            [ "$status" = 201 ] && exit 0
-            sleep 2
-          done
-          echo "expected 201 after restart, got $status"
-          exit 1
+          # the shop may still use connections to the stopped container, and the breaker of the resilient
+          # shop can stay open for up to 10 seconds, so the first orders can fail
+          wait_for_201() {
+            for attempt in $(seq 1 10); do
+              status=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 \
+                --request POST "localhost:$1/orders" \
+                --header 'Content-Type: application/json' \
+                --data '{"productId":"watch-1","quantity":1,"totalAmount":99.90}' || true)
+              echo "port $1, attempt $attempt: $status"
+              [ "$status" = 201 ] && return 0
+              sleep 2
+            done
+            echo "expected 201 from port $1 after restart, got $status"
+            return 1
+          }
+          wait_for_201 8080
+          wait_for_201 8083
 
       - name: Show logs
         if: failure()

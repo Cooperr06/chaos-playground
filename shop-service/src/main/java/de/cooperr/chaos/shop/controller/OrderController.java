@@ -22,7 +22,7 @@ public class OrderController {
     @PostMapping
     public ResponseEntity<OrderResponse> createOrder(@Valid @RequestBody OrderRequest orderRequest) {
         OrderResponse response = orderService.placeOrder(orderRequest);
-        HttpStatus status = response.status() == OrderStatus.PAYMENT_PENDING ? HttpStatus.ACCEPTED : HttpStatus.CREATED;
+        HttpStatus status = response.status() == OrderStatus.CONFIRMED ? HttpStatus.CREATED : HttpStatus.ACCEPTED;
         return ResponseEntity.status(status).body(response);
     }
 }

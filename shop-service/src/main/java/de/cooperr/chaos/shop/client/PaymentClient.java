@@ -6,8 +6,6 @@ import de.cooperr.chaos.shop.dto.PaymentResponse;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import org.jspecify.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -19,8 +17,6 @@ import java.util.UUID;
 
 @Component
 public class PaymentClient extends ServiceClient {
-
-    private static final Logger log = LoggerFactory.getLogger(PaymentClient.class);
 
     private static final String SERVICE = "payment-service";
 
@@ -64,9 +60,6 @@ public class PaymentClient extends ServiceClient {
             return null;
         }
 
-        CircuitBreaker circuitBreaker = registry.circuitBreaker(SERVICE);
-        circuitBreaker.getEventPublisher().onStateTransition(event ->
-                log.info("Circuit breaker {}: {}", event.getCircuitBreakerName(), event.getStateTransition()));
-        return circuitBreaker;
+        return circuitBreaker(registry, SERVICE);
     }
 }

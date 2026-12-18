@@ -31,12 +31,33 @@ public class OrderService {
     public OrderResponse placeOrder(OrderRequest orderRequest) {
         UUID orderId = UUID.randomUUID();
         try {
-            UUID reservationId = inventoryClient.reserve(orderRequest.productId(), orderRequest.quantity());
+            UUID reservationId;
+            try {
+                reservationId = inventoryClient.reserve(orderRequest.productId(), orderRequest.quantity());
+            } catch (DownstreamServiceException e) {
+                return availabilityPending(orderId, orderRequest, e);
+            }
             return pay(orderId, orderRequest, reservationId);
         } catch (DownstreamServiceException e) {
-            log.debug("Order failed: orderId={}, service={}", orderId, e.getService());
+            log.debug("Order failed: orderId={}, service={}, cause={}", orderId, e.getService(), e.getCause());
             throw e;
         }
+    }
+
+    /**
+     * Answers an order whose reservation failed (also after retries, or with the circuit breaker open).
+     * <p>
+     * With resilience enabled, the order is answered as {@link OrderStatus#AVAILABILITY_PENDING}
+     * ("availability is being checked"). The payment is not called: paying without a reservation would be wrong.
+     * Without resilience, the failure is passed on.
+     */
+    private OrderResponse availabilityPending(UUID orderId, OrderRequest orderRequest, DownstreamServiceException e) {
+        if (!resilienceEnabled) {
+            throw e;
+        }
+        log.debug("Availability pending: orderId={}, service={}, cause={}", orderId, e.getService(), e.getCause());
+        return new OrderResponse(orderId, orderRequest.productId(), orderRequest.quantity(),
+                null, null, OrderStatus.AVAILABILITY_PENDING);
     }
 
     /**
