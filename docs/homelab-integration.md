@@ -12,7 +12,8 @@ Dieses Dokument beschreibt den Schnittstellenvertrag zwischen dem **Chaos Playgr
   - Logout-URL (`CHAOSCONTROLLER_LOGOUTURL`): `https://auth.cooperr.de/logout`
   - Session-Cookie-Domain: `cooperr.de`
 - **Authelia-Zugriffsregel (geplant für den Produktivstart):**
-  - Für `chaosplayground.cooperr.de` erhält `group:profs` eine explizit auf diese Domain begrenzte `policy: one_factor` (Benutzername + starkes Passwort ohne 2FA), während `group:admins` und `group:viewers` (sowie ggf. weitere VPN-Gruppen) auf `policy: two_factor` bleiben (Besitzer-Entscheidung 2026-12-13). **Niemals** eine Wildcard-Regel `*.cooperr.de` mit `one_factor` anlegen.
+  - Für `chaosplayground.cooperr.de` erhält `group:profs` eine explizit auf diese Domain begrenzte `policy: one_factor` (Benutzername + starkes Passwort ohne 2FA), während `group:admins` und `group:viewers` auf `policy: two_factor` bleiben (Besitzer-Entscheidung 2026-12-13). Andere Gruppen (`gamers`, `nodes`) und Konten ohne Gruppe bekommen keine Regel und werden durch `default_policy: deny` abgewiesen (Besitzer-Entscheidung 2026-12-18). **Niemals** eine Wildcard-Regel `*.cooperr.de` mit `one_factor` anlegen.
+  - Lokal gilt `one_factor` für alle drei Gruppen (Besitzer-Entscheidung 2026-12-18, `docs/local-auth.md`).
   - **Niemals `policy: bypass` konfigurieren:** Nur bei aktiver Authelia-Prüfung ersetzt Traefik eingehende `Remote-User`- und `Remote-Groups`-Header zuverlässig durch die Werte von Authelia.
 - **Session-Speicher & Unterschiede zur lokalen Testumgebung (`docs/local-auth.md`):**
   - Das Homelab-Authelia nutzt ebenfalls ein dediziertes, stack-lokales Valkey-Backend (`authelia-valkey`, `valkey/valkey:9.2.2-alpine`, isoliertes `internal: true`-Netz `authelia_session`, ACL-authentifiziert mit AOF+RDB-Persistenz), konfiguriert mit `inactivity: 15m`, `expiration: 1h` und `remember_me: 1M`. Damit überleben aktive Sitzungen Container-Neustarts sowie das nächtliche `04:00`-Backup-Stopp-Fenster von `authelia` (analog zur persistenten Sitzungshaltung in `docs/local-auth.md`).
@@ -38,8 +39,9 @@ Eine eigene `chaos-viewer`-Gruppe gibt es im Homelab nicht. Stattdessen gilt fü
 | Authelia-Benutzer / Gruppe | Rolle im `chaos-controller` | Berechtigung |
 | --- | --- | --- |
 | Mitglied von `profs` oder `admins` | `ADMIN` | Dashboard ansehen sowie Chaos, Container und Last steuern |
-| Alle anderen über Authelia angemeldeten Benutzer (z. B. `viewers`, `gamers`, `nodes` oder Konten ohne Gruppenzuordnung) | `VIEWER` | Nur Dashboard und alle `GET`-Endpunkte ansehen |
-| Nicht angemeldet (`Remote-User` fehlt oder ist leer) | — (`401`) | Wird bereits durch Traefik/Authelia abgewiesen bzw. vom Controller mit `401` abgelehnt |
+| Mitglied von `viewers` (ohne `profs` oder `admins`) | `VIEWER` | Nur Dashboard und alle `GET`-Endpunkte ansehen |
+| Andere Gruppen (`gamers`, `nodes`) oder ohne Gruppe | keine (`403` von Authelia) | Erreicht den Controller nicht. Käme so ein Benutzer doch durch (z. B. falsche Authelia-Regel), wäre er im Controller `VIEWER`, nie `ADMIN` |
+| Nicht angemeldet (`Remote-User` fehlt oder ist leer) | keine (`401`) | Wird bereits durch Traefik/Authelia abgewiesen bzw. vom Controller mit `401` abgelehnt |
 
 ### Offene Anpassung im `chaos-controller`
 
@@ -49,7 +51,7 @@ Für die Homelab-Integration sind vor dem Produktiv-Deployment folgende Änderun
 
 1. **`AuthProperties` & `application.yaml`:** `chaos-controller.auth.admin-groups` als Liste konfigurierbar machen (z. B. `List<String>`, Standard lokal `chaos-admin`; im Homelab per Umgebungsvariable auf `admins,profs` gesetzt). `viewer-group` entfällt.
 2. **`SecurityConfig`:**
-   - Sobald `Remote-User` vorhanden und nicht leer ist, erhält der angemeldete Benutzer automatisch mindestens die Rolle `VIEWER` — auch dann, wenn `Remote-Groups` fehlt, leer ist oder nur andere Gruppen enthält (Hinweis: `PreAuthenticatedAuthenticationProvider` ruft `UserDetailsService` bei fehlendem Credentials-Header nicht auf; daher entweder auf ein passendes Filter-/Token-Handling achten oder sicherstellen, dass ein leerer/fehlender Gruppen-Header trotzdem `ROLE_VIEWER` ergibt, solange `Remote-User` gültig gesetzt ist).
+   - Sobald `Remote-User` vorhanden und nicht leer ist, erhält der angemeldete Benutzer automatisch mindestens die Rolle `VIEWER`, auch dann, wenn `Remote-Groups` fehlt, leer ist oder nur andere Gruppen enthält (Hinweis: `PreAuthenticatedAuthenticationProvider` ruft `UserDetailsService` bei fehlendem Credentials-Header nicht auf; daher entweder auf ein passendes Filter-/Token-Handling achten oder sicherstellen, dass ein leerer/fehlender Gruppen-Header trotzdem `ROLE_VIEWER` ergibt, solange `Remote-User` gültig gesetzt ist).
    - Enthält `Remote-Groups` (kommagetrennt, getrimmt) mindestens eine Gruppe aus `admin-groups`, erhält der Benutzer zusätzlich `ROLE_ADMIN`.
 3. **Tests & CI nachziehen:**
    - `SecurityConfigTest`, `MeControllerTest` und den CI-Smoke-Test (`.github/workflows/ci.yml`) anpassen:
@@ -64,8 +66,9 @@ Für die Homelab-Integration sind vor dem Produktiv-Deployment folgende Änderun
 - **Isoliertes Ingress-Netz:** `traefik-public` läuft mit dem File-Provider (kein Docker-Socket) und teilt ein separates externes Docker-Netz mit `internal: true` (z. B. `public_chaos`) **ausschließlich** mit `chaos-controller` (`:8090`) und `grafana` (`:3000`). Alle übrigen Dienste (`shop-plain`, `shop-resilient`, `inventory-service`, `payment-service`, `load-generator`, `prometheus`, `socket-proxy`) bleiben im internen Projektnetz.
 - **Routing-Regeln (analog zu `local-auth/traefik/dynamic/chaos.yml`):**
   - `/actuator` wird von keinem Router erfasst -> `404`.
-  - `Host(`chaosplayground.cooperr.de`) && PathPrefix(`/grafana`)` -> Middleware `authelia-forwardauth` -> `http://grafana:3000`.
-  - `Host(`chaosplayground.cooperr.de`) && !PathPrefix(`/actuator`) && !PathPrefix(`/grafana`)` -> Middleware `authelia-forwardauth` -> `http://chaos-controller:8090`.
+  - `Host(`chaosplayground.cooperr.de`) && PathPrefix(`/grafana`)` -> Middlewares `security-headers`, `public-ratelimit`, `authelia-forwardauth` -> `http://grafana:3000`.
+  - `Host(`chaosplayground.cooperr.de`) && !PathPrefix(`/actuator`) && !PathPrefix(`/grafana`)` -> Middlewares `security-headers`, `public-ratelimit`, `authelia-forwardauth` -> `http://chaos-controller:8090`.
+  - `security-headers` und `public-ratelimit` sind die bestehenden Middlewares aus `00-middlewares.yaml` (wie bei den anderen öffentlichen Routern). `authelia-forwardauth` fehlt dort noch und wird mit der ersten öffentlichen App angelegt (`forwardAuth.address: http://authelia:9091/api/authz/forward-auth`, `authResponseHeaders: [Remote-User, Remote-Groups]`). Die lokale Testumgebung nutzt dieselben Namen und Werte.
   - ForwardAuth übergibt `Remote-User` und `Remote-Groups` von Authelia an den Controller und ersetzt gleichnamige Client-Header.
 - **Grafana `tmpfs` & ausgehender Plugin-Download:**
   - `grafana` startet mit `tmpfs: /var/lib/grafana:exec` und `GF_PLUGINS_PREINSTALL_SYNC: prometheus` und lädt beim Start das Prometheus-Datasource-Plugin aus dem Internet nach.
