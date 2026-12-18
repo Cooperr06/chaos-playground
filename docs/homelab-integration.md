@@ -12,12 +12,12 @@ Dieses Dokument beschreibt den Schnittstellenvertrag zwischen dem **Chaos Playgr
   - Logout-URL (`CHAOSCONTROLLER_LOGOUTURL`): `https://auth.cooperr.de/logout`
   - Session-Cookie-Domain: `cooperr.de`
 - **Authelia-Zugriffsregel (geplant für den Produktivstart):**
-  - Für `chaosplayground.cooperr.de` gilt `policy: one_factor` (Benutzername + Passwort ohne 2FA, passend für Profs und Gäste) für alle gültigen Benutzerkonten.
+  - Für `chaosplayground.cooperr.de` erhält `group:profs` eine explizit auf diese Domain begrenzte `policy: one_factor` (Benutzername + starkes Passwort ohne 2FA), während `group:admins` und `group:viewers` (sowie ggf. weitere VPN-Gruppen) auf `policy: two_factor` bleiben (Besitzer-Entscheidung 2026-12-13). **Niemals** eine Wildcard-Regel `*.cooperr.de` mit `one_factor` anlegen.
   - **Niemals `policy: bypass` konfigurieren:** Nur bei aktiver Authelia-Prüfung ersetzt Traefik eingehende `Remote-User`- und `Remote-Groups`-Header zuverlässig durch die Werte von Authelia.
-- **Unterschied zur lokalen Testumgebung (`docs/local-auth.md`):**
-  - Das Homelab-Authelia hält Sitzungen aktuell im Arbeitsspeicher (kein Redis), mit `inactivity: 15m`, `expiration: 1h` und `remember_me: -1`.
+- **Session-Speicher & Unterschiede zur lokalen Testumgebung (`docs/local-auth.md`):**
+  - Das Homelab-Authelia nutzt ebenfalls ein dediziertes, stack-lokales Valkey/Redis-Backend (`authelia-redis`, `valkey/valkey:9.2.2-alpine`, isoliertes `internal: true`-Netz `authelia_session`, ACL-authentifiziert mit AOF+RDB-Persistenz), konfiguriert mit `inactivity: 15m`, `expiration: 1h` und `remember_me: 1M`. Damit überleben aktive Sitzungen Container-Neustarts sowie das nächtliche `04:00`-Backup-Stopp-Fenster von `authelia` (analog zur persistenten Sitzungshaltung in `docs/local-auth.md`).
 - **Traefik `serversTransport`:**
-  - Auch `traefik-public` braucht für den Authelia-Service einen `serversTransport` mit `forwardingTimeouts.idleConnTimeout: 5s`, um unnötige `408`-Timeout-Logeinträge durch Authelias 6-Sekunden-Read-Timeout zu vermeiden (analog zu `local-auth/traefik/dynamic/chaos.yml`).
+  - `traefik-public` (`stacks/traefik-public/pi5/dynamic/20-authelia.yaml`) konfiguriert für den Authelia-Service bereits einen `serversTransport` mit `forwardingTimeouts.idleConnTimeout: 5s`, um unnötige `408`-Timeout-Logeinträge durch Authelias 6-Sekunden-Read-Timeout zu vermeiden (analog zu `local-auth/traefik/dynamic/chaos.yml`).
 - **HSTS-Hinweis für lokale Entwicklung (`*.local.cooperr.de`):**
   - `traefik-public` setzt `stsIncludeSubdomains: true` ausschließlich auf Subdomain-Routern (z. B. `auth.cooperr.de`), nicht auf der Apex-Domain `cooperr.de`. Dadurch bleiben Browser-Ausnahmen für das selbst signierte lokale Zertifikat unter `*.local.cooperr.de` weiterhin klickbar.
 
@@ -25,19 +25,20 @@ Dieses Dokument beschreibt den Schnittstellenvertrag zwischen dem **Chaos Playgr
 
 ## 2. Gruppen & Rollen (geplante Anpassung im `chaos-controller`)
 
-Im zentralen Verzeichnis (LLDAP) des Homelabs existieren genau vier Benutzergruppen:
+Im zentralen Verzeichnis (LLDAP) des Homelabs existieren fünf funktionale Benutzergruppen:
 
 - `admins` (Admin-Zugriff auf das gesamte Homelab)
-- `profs` (dedizierte Gruppe für den Chaos Playground)
-- `gamers`
+- `profs` (dedizierte Gruppe für den Chaos Playground, ohne VPN-Zugriff, 1FA auf expliziten öffentlichen Apps)
+- `gamers` (Minecraft, Mindustry, Dynmap, VPN-Vaultwarden)
 - `viewers` (Lesender Zugriff auf Dashboards, kein Admin-Login)
+- `nodes` (Externe Beszel-Node-Betreiber + VPN-Vaultwarden)
 
 Eine eigene `chaos-viewer`-Gruppe gibt es im Homelab nicht. Stattdessen gilt für `chaosplayground.cooperr.de`:
 
 | Authelia-Benutzer / Gruppe | Rolle im `chaos-controller` | Berechtigung |
 | --- | --- | --- |
 | Mitglied von `profs` oder `admins` | `ADMIN` | Dashboard ansehen sowie Chaos, Container und Last steuern |
-| Alle anderen über Authelia angemeldeten Benutzer (z. B. `viewers`, `gamers` oder Gastkonten ohne Gruppenzuordnung) | `VIEWER` | Nur Dashboard und alle `GET`-Endpunkte ansehen |
+| Alle anderen über Authelia angemeldeten Benutzer (z. B. `viewers`, `gamers`, `nodes` oder Konten ohne Gruppenzuordnung) | `VIEWER` | Nur Dashboard und alle `GET`-Endpunkte ansehen |
 | Nicht angemeldet (`Remote-User` fehlt oder ist leer) | — (`401`) | Wird bereits durch Traefik/Authelia abgewiesen bzw. vom Controller mit `401` abgelehnt |
 
 ### Offene Anpassung im `chaos-controller`
