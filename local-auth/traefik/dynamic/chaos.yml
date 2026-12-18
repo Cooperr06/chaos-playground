@@ -1,6 +1,6 @@
 # Routes and login check of the local Traefik (docs/local-auth.md)
 # fixed self-signed certificate (docs/local-auth.md): the browser exception survives restarts of Traefik,
-# with the generated default certificate it would be a new one each time
+# with the generated certificate it would be a new one each time
 # security-headers, public-ratelimit and authelia-forwardauth: names and values as in the homelab
 http:
   middlewares:
@@ -20,6 +20,11 @@ http:
     authelia-forwardauth:
       forwardAuth:
         address: http://authelia:9091/api/authz/forward-auth
+        # as in the homelab: the entry point drops X-Forwarded-* of untrusted clients (forwardedHeaders.insecure: false),
+        # this middleware then trusts the rest; without the option Traefik warns at startup
+        trustForwardHeader: true
+        # limit for the response of Authelia in bytes, the default -1 is unlimited and Traefik warns about it
+        maxResponseBodySize: 8192
         # replace headers of the same name sent by the client, the controller trusts these two
         authResponseHeaders:
           - Remote-User
@@ -85,8 +90,9 @@ tls:
     default:
       minVersion: VersionTLS12
       sniStrict: true
-  stores:
-    default:
-      defaultCertificate:
-        certFile: /etc/traefik/certs/local.crt
-        keyFile: /etc/traefik/certs/local.key
+  # with sniStrict the default certificate is not used ("The default certificate is irrelevant on that matter.",
+  # https://doc.traefik.io/traefik/reference/routing-configuration/http/tls/tls-options/), the certificate must be
+  # loaded here and match the host name by SNI
+  certificates:
+    - certFile: /etc/traefik/certs/local.crt
+      keyFile: /etc/traefik/certs/local.key

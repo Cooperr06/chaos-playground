@@ -150,6 +150,8 @@ A8. **`traefik.yml`** wie im Homelab, ohne PROXY-Protokoll, ACME, Logs und Metri
            readTimeout: 0s
            writeTimeout: 0s
            idleTimeout: 0s
+       forwardedHeaders:
+         insecure: false
        http:
          aliasHeadersStrategy: delete
    providers:
@@ -185,10 +187,13 @@ A9. **Middlewares und TLS-Optionen** in `dynamic/chaos.yml`, Namen und Werte wie
        authelia-forwardauth:
          forwardAuth:
            address: http://authelia:9091/api/authz/forward-auth
+           trustForwardHeader: true
+           maxResponseBodySize: 8192
            authResponseHeaders:
              - Remote-User
              - Remote-Groups
    ```
+   `trustForwardHeader: true` und `maxResponseBodySize: 8192` wie in `authelia-forwardauth` von `traefik-private` im Homelab. Ohne sie warnt Traefik 3.8 beim Start. Laut Doku ist `trustForwardHeader` veraltet, empfohlen ist `forwardedHeaders.trustedIPs` am EntryPoint plus `trustForwardHeader: true` an der Middleware; ohne die Option gilt altes Verhalten ("some `X-Forwarded-*` headers ... are removed but others ... are forwarded untouched"), `maxResponseBodySize` ist eine Grenze in Byte, größere Antworten von Authelia gibt `401` (https://doc.traefik.io/traefik/reference/routing-configuration/http/middlewares/forwardauth/, gelesen am 2026-12-18). Der Entrypoint `websecure` bekommt dazu `forwardedHeaders.insecure: false` (A8). Weitergegeben werden nur `Remote-User` und `Remote-Groups`, die der Controller liest, `traefik-private` reicht zusätzlich `Remote-Name` und `Remote-Email` weiter.
    Die bisherige Middleware `authelia` heißt jetzt `authelia-forwardauth` (Name, den das Homelab für die erste öffentliche App mit Authelia vorsieht).
 
 A10. **Router-Middlewares:** `chaos` und `grafana` bekommen `security-headers`, `public-ratelimit`, `authelia-forwardauth` (in dieser Reihenfolge: Rate-Limit greift vor der Anfrage an Authelia). `authelia` bekommt `security-headers`, `public-ratelimit` wie `authelia-public` im Homelab. Regeln und Services bleiben.
@@ -296,7 +301,7 @@ Erster Stand (umgesetzt). Wo "Aufgabe 2: Angleichung an das Homelab" etwas ander
              servers:
                - url: http://grafana:3000
      ```
-5. Ein selbst signiertes Zertifikat für `*.local.cooperr.de`, einmal pro Rechner mit `openssl` erzeugt (README), liegt git-ignoriert unter `local-auth/traefik/certs/` und ist in `chaos.yml` als `tls.stores.default.defaultCertificate` eingetragen. Der Browser warnt, die Warnung wird pro Hostname weggeklickt. Ohne eigenes Zertifikat nähme Traefik sein erzeugtes ("If no `defaultCertificate` is provided, Traefik will use the generated one.", https://doc.traefik.io/traefik/reference/routing-configuration/http/tls/tls-certificates/), das bei jedem Start neu entsteht, und die Ausnahme im Browser gälte nach jedem Neustart nicht mehr. Das eigene Zertifikat kommt in keinen Schlüsselbund und braucht keine Adminrechte.
+5. Ein selbst signiertes Zertifikat für `*.local.cooperr.de`, einmal pro Rechner mit `openssl` erzeugt (README), liegt git-ignoriert unter `local-auth/traefik/certs/` und ist in `chaos.yml` unter `tls.certificates` eingetragen (Stand Aufgabe 2, wegen `sniStrict`: dabei wird das `defaultCertificate` nicht mehr ausgeliefert, "The default certificate is irrelevant on that matter.", https://doc.traefik.io/traefik/reference/routing-configuration/http/tls/tls-options/, gelesen am 2026-12-18; im ersten Stand war es `tls.stores.default.defaultCertificate`). Der Browser warnt, die Warnung wird pro Hostname weggeklickt. Ohne eigenes Zertifikat nähme Traefik sein erzeugtes ("If no `defaultCertificate` is provided, Traefik will use the generated one.", https://doc.traefik.io/traefik/reference/routing-configuration/http/tls/tls-certificates/), das bei jedem Start neu entsteht, und die Ausnahme im Browser gälte nach jedem Neustart nicht mehr. Das eigene Zertifikat kommt in keinen Schlüsselbund und braucht keine Adminrechte.
    - Warum nicht `mkcert`: `mkcert -install` trägt eine eigene Zertifizierungsstelle mit Adminrechten in den System-Schlüsselbund ein, ihr privater Schlüssel liegt unverschlüsselt im Benutzerverzeichnis. Wer ihn bekommt, kann für diesen Rechner gültige Zertifikate für jede Domain ausstellen. Auf einem Arbeitsrechner nicht vertretbar.
    - Warum nicht Let's Encrypt per DNS-Challenge: INWX (DNS von `cooperr.de`) bietet laut lego-Doku nur Benutzername und Passwort des Kontos an (https://go-acme.github.io/lego/dns/inwx/), die vollen Zugangsdaten zur Domain lägen dann auf jedem Rechner.
    - Voraussetzung: `https://cooperr.de` setzt kein HSTS mit `includeSubDomains`, sonst lässt der Browser die Warnung nicht wegklicken (Stand 2026-11-20: unter `cooperr.de` antwortet kein HTTPS-Server).

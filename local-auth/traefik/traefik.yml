@@ -19,6 +19,9 @@ entryPoints:
         readTimeout: 0s
         writeTimeout: 0s
         idleTimeout: 0s
+    forwardedHeaders:
+      # no X-Forwarded-* from clients, nobody is in front of Traefik locally
+      insecure: false
     http:
       # drops request headers whose name has characters other than letters, digits and dashes (e.g. Remote_User)
       aliasHeadersStrategy: delete
